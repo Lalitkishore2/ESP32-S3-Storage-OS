@@ -17,6 +17,28 @@ def check(condition, message):
         raise SystemExit(message)
 
 
+def validate_image(image, label):
+    check(len(image) >= 24 and image[0] == 0xE9, f"Invalid {label} header")
+    check(int.from_bytes(image[12:14], "little") == 9, f"{label} does not target ESP32-S3")
+    check(1 <= image[1] <= 16, f"Invalid {label} segment count")
+    offset = 24
+    checksum = 0xEF
+    for _ in range(image[1]):
+        check(offset + 8 <= len(image), f"Truncated {label} segment header")
+        _, size = struct.unpack_from("<II", image, offset)
+        offset += 8
+        check(offset + size <= len(image), f"Truncated {label} segment")
+        for byte in memoryview(image)[offset:offset + size]:
+            checksum ^= byte
+        offset += size
+    checksum_offset = offset | 15
+    check(checksum_offset < len(image) and image[checksum_offset] == checksum,
+          f"Invalid {label} image checksum")
+    end = checksum_offset + 1
+    check(image[23] == 1 and len(image) == end + 32, f"Missing or malformed {label} SHA-256 trailer")
+    check(hashlib.sha256(image[:end]).digest() == image[end:], f"Invalid {label} SHA-256 trailer")
+
+
 def validate(build):
     with (ROOT / "partitions/n16r8-v1.csv").open(newline="") as stream:
         table = {
@@ -50,12 +72,12 @@ def validate(build):
     check(entries["app0"][2] == 0x10000, "Incorrect serial upload destination")
 
     image = (build / "firmware.bin").read_bytes()
-    check(len(image) >= 24 and image[0] == 0xE9, "Missing ESP application header")
-    check(int.from_bytes(image[12:14], "little") == 9, "Application does not target ESP32-S3")
+    validate_image(image, "application")
     check(image[3] >> 4 == 4, "Image flash size header differs from 16 MiB")
     check(len(image) <= min(entries["app0"][3], entries["app1"][3]), "Application exceeds an OTA slot")
     boot = (build / "bootloader.bin").read_bytes()
-    check(0 < len(boot) <= 0x8000 and boot[0] == 0xE9, "Invalid bootloader size or header")
+    check(len(boot) <= 0x8000, "Bootloader overlaps the partition table")
+    validate_image(boot, "bootloader")
     print(f"PASS {build.name}: 16 MiB, {len(entries)} partitions, {len(image):,} bytes app")
     for name in ("bootloader.bin", "partitions.bin", "firmware.bin"):
         print(f"{hashlib.sha256((build / name).read_bytes()).hexdigest()}  {name}")
