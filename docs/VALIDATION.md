@@ -32,3 +32,5 @@ The primary build reports 153,756 fewer bytes of flash usage and 30,032 fewer by
 See [Hardware validation](HARDWARE_TESTS.md) for remaining disconnect, power-loss, unsupported-media, near-full and endurance tests.
 
 After the no-drive boot, the same FAT32 drive mounted without a reset at 587 seconds of uptime. Three additional 1 MiB file round trips passed at 0.321 MiB/s upload and 0.228 MiB/s download. The Windows Wi-Fi connection dropped during an attempted longer read before any USB removal. No active USB-disconnect result was recorded.
+
+A separate COM6-only test used the same storage implementation in the standalone firmware. Physically removing the drive stopped an in-flight read after 9,216,000 cumulative verified bytes. UART reported the volume unmounted. Reinsertion advanced the media generation from 1 to 2 while uptime continued. The board read back and compared all 524,288 fixture bytes and removed that fixture. The PC stayed on its normal Wi-Fi. Interrupted writes and power-loss behavior remain unverified.
