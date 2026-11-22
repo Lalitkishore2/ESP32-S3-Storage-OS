@@ -1,33 +1,23 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
-#include <Arduino.h>
 
 // =========================================================================
 // 1. WI-FI & NETWORK CONFIGURATION
 // =========================================================================
-#define STA_SSID        "Chennai Home"
-#define STA_PASS        "Harish@21"
 
-// Static IP Configuration (Fixed IP: 192.168.0.8)
-#define USE_STATIC_IP   true
-#define STATIC_IP       192, 168, 0, 8
-#define STATIC_GATEWAY  192, 168, 0, 1
-#define STATIC_SUBNET   255, 255, 255, 0
-#define STATIC_DNS      192, 168, 0, 1
+// Wi-Fi IP Mode (true = Static IP, false = DHCP with dynamic Hostname)
 
-#define AP_SSID         "ESP32-S3"
-#define AP_PASS         "lalitkishore27"
 #define AP_CHANNEL      1
 
-#define MDNS_HOSTNAME   "storage"   // http://storage.local or http://storage/
-#define NETBIOS_NAME    "STORAGE"   // \\STORAGE in Windows File Explorer
 #define HTTP_PORT       80
 
 // =========================================================================
 // 2. USB MASS STORAGE CLASS (MSC) CONFIGURATION
 // =========================================================================
+#ifndef VFS_MOUNT_PATH
 #define VFS_MOUNT_PATH  "/usb"
+#endif
 #define MAX_OPEN_FILES  8
 
 // =========================================================================
@@ -40,16 +30,12 @@
 // =========================================================================
 
 // Page cache settings
-#define MM_PAGE_SIZE          4096                 // 4 KB fixed pages (matches flash sector & FAT32 cluster)
+#define MM_PAGE_SIZE          4096                 // 4 KiB logical pages
 #define MM_CACHE_PAGES        512                  // 512 pages × 4 KB = 2 MB PSRAM cache area
-#define MM_SRAM_POOL_SIZE     (50 * 1024)          // 50 KB pinned SRAM pool for hot/DMA/ISR data
-
-// USB I/O burst settings
-#define MM_USB_BURST_PAGES    16                   // Batch up to 16 pages (64 KB) per USB transfer
 
 // Cache directory on USB pendrive
-#define MM_CACHE_DIR          "/usb/.mm_cache"     // Hidden directory for page cache files
-#define MM_JOURNAL_PATH       "/usb/.mm_journal"   // Write-Ahead Log for crash recovery
+#define MM_CACHE_DIR          VFS_MOUNT_PATH "/.mm_cache"     // Hidden directory for page cache files
+#define MM_JOURNAL_PATH       VFS_MOUNT_PATH "/.mm_journal"   // Write-Ahead Log for crash recovery
 
 // Flush & maintenance intervals
 #define MM_FLUSH_INTERVAL_MS  5000                 // Background flush dirty pages every 5 seconds
