@@ -1,6 +1,6 @@
 # Hardware validation
 
-No firmware was flashed and no board session ran in this workspace. Use a USB-to-UART link, a board whose module is marked N16R8, a multimeter, and at least two backed-up test drives. Keep UART logs for each test and record board revision, power source, USB drive model and firmware/partition SHA-256.
+See [the hardware results](VALIDATION.md#hardware-evidence) for completed bench tests. Use a USB-to-UART link, a board whose module is marked N16R8, a multimeter, and at least two backed-up test drives. Keep UART logs for each test and record board revision, power source, USB drive model and firmware/partition SHA-256.
 
 | Test | Procedure and expected result |
 |---|---|
@@ -25,4 +25,4 @@ $py = "$HOME/.platformio/penv/Scripts/python.exe"
 & $py scripts/hardware_smoke.py --samples 5 --mib 8 --hours 1
 ```
 
-Each run creates its own HUBTEST directory on the USB drive and removes its test data on completion. The script prompts for the admin password. It reports round-trip byte verification, latency distribution and throughput over Wi-Fi and USB combined. Use the 24- and 72-hour durations only on a disposable endurance drive. No throughput claim is possible until results are recorded.
+Each run creates its own HUBTEST directory on the USB drive and removes its test data on completion. The script prompts for the admin password. It reports round-trip byte verification, latency distribution and throughput over Wi-Fi and USB combined. Use the 24- and 72-hour durations only on a disposable endurance drive. The validation report records the short-run throughput samples.

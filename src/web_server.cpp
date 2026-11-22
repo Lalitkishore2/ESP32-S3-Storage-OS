@@ -262,7 +262,20 @@ esp_err_t upload(httpd_req_t* req) {
     if (!request_path(req, "path", path)) return reject(req, "400 Bad Request", "Invalid path.");
     StagedStorageFile file;
     const auto opened = file.open(path);
-    if (opened != StorageStatus::Ok) return storage_failure(req, opened);
+    if (opened != StorageStatus::Ok) {
+        // Drain small rejected bodies so closing the socket does not reset
+        // the connection before a client can read its HTTP error.
+        if (req->content_len <= 4096) {
+            char discard[512];
+            size_t unread = req->content_len;
+            while (unread) {
+                const int received = httpd_req_recv(req, discard, std::min(unread, sizeof(discard)));
+                if (received <= 0) break;
+                unread -= received;
+            }
+        }
+        return storage_failure(req, opened);
+    }
     std::unique_ptr<char[]> buffer(new (std::nothrow) char[FILE_BUFFER_SIZE]);
     if (!buffer) return reject(req, "503 Service Unavailable", "Transfer buffer unavailable.");
     size_t remaining = req->content_len;

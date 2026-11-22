@@ -2,6 +2,10 @@
 #include "mm_manager.h"
 #include "config.h"
 
+// Arduino's weak default confirms the OTA slot before setup(). Keep it
+// pending until the application explicitly confirms its own health checks.
+extern "C" bool verifyRollbackLater() { return true; }
+
 bool StorageHubApp::begin() {
     const bool cache_ready = mm_init();
     const bool usb_ready = usb_msc_init();

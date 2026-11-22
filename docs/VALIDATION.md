@@ -3,22 +3,30 @@
 | Firmware | PlatformIO flash usage | Static RAM | Binary size |
 |---|---:|---:|---:|
 | Baseline on the previous workspace, 8 MiB layout | 981,637 B | 94,428 B | — |
-| Updated Storage Hub, N16R8 | 827,829 B | 64,396 B | 828,192 B |
+| Updated Storage Hub, N16R8 | 827,881 B | 64,396 B | 828,240 B |
 | Standalone usb-inspect, N16R8 | 355,913 B | 39,504 B | 356,272 B |
 
-The primary build reports 153,808 fewer bytes of flash usage and 30,032 fewer bytes of static RAM. The new profile changed the feature set as documented in the changelog. These are link-time measurements. Runtime heap, CPU and throughput were not measured.
+The primary build reports 153,756 fewer bytes of flash usage and 30,032 fewer bytes of static RAM. The new profile changed the feature set as documented in the changelog. These are link-time measurements. Runtime heap, CPU and throughput were not measured.
 
 - Both firmware profiles built successfully on Windows using PlatformIO Core 6.2.0 and Espressif32 7.0.1.
 - An independent build with a temporary ECDSA P-256 public key compiled and linked the optional OTA path, and the generated image contained that public key. The test key was used for build verification only.
 - The binary validation script checked all six partitions against the CSV, ESP-IDF partition checksum, boundaries, ESP32-S3 image headers and the 4 MiB slot limit for both profiles.
 - Native storage tests passed under WSL with GCC, AddressSanitizer and UndefinedBehaviorSanitizer. They cover path restrictions, hash-chain deletion, duplicate and invalid page IDs, pinning in the table, failed sync and eviction, media generation, page corruption and short records, and staged binary file operations.
 - Cppcheck 2.11 passed its warning, performance and portability checks for the active firmware source. Node accepted the embedded JavaScript and route validation. The targeted tracked-source check found no hardcoded Wi-Fi credential patterns.
-- Windows listed Bluetooth serial ports only. No board was flashed or tested. CI is configured for GitHub Actions and local checks were run directly.
+- On 22 November 2026, the ESP32-S3 N16R8 was tested over CH343 UART on COM6. The flash backup read all 16,777,216 bytes before upload. Esptool verified all programmed ranges. UART confirmed 16,777,216 bytes of flash and 8,388,608 bytes of PSRAM. Invalid initial provisioning was rejected, valid provisioning started the hotspot, and credentials persisted across reboot.
 
 | Default firmware artifact | SHA-256 |
 |---|---|
-| Storage Hub firmware | `dff982f222c1bd1cd0a28b0b4e5385541fbd59885330a6824607bf771bdbe641` |
-| Standalone firmware | `5f621258885cd8cb596fc73d65ddb9f7dacdd9fe2038241f8372c70ca6053d21` |
+| Storage Hub firmware | `5852869f274ef7ca3d18724c12095e6d7be536766179ca0d7280e84681cb13c5` |
+| Standalone firmware | `ad0271ac0223bd5155b28cc6edcb1c5f0e6adb644894da6b94211161e310aba5` |
 | Partition table for both | `df213a5db8bdf71f4744df0d33a2a61d481314d9aa5ec2b13835d5f3e0c10240` |
 
-See [Hardware validation](HARDWARE_TESTS.md) for pending integration, rollback, fault and endurance tests.
+## Hardware evidence
+
+- The 32 GB FAT test volume reported 32,194,412,544 bytes of capacity. Dashboard and authenticated stats returned HTTP 200, unauthenticated stats returned 401, and eject without the write header returned 403.
+- Three 1 MiB file round trips completed with matching bytes and SHA-256 hashes, a verified duplicate rejection, rename, list and deletion. The short run measured 0.351 MiB/s upload and 0.236 MiB/s download. Logical eject returned HTTP 200 and status then showed unmounted.
+- The first duplicate upload exposed a Windows TCP reset instead of the HTTP conflict response. The fix drains small rejected uploads before closing. A subsequent test run lost its network connection before completion. Endurance and transfer-loss behavior still need testing.
+- Signed OTA rejected an invalid signature, staged a valid image without changing the running slot, and activated it. The initial rollback test found that Arduino defaulted to early confirmation. The firmware now overrides that hook. With the fix, the standalone test image booted, read the expected 16 bytes from USB, and rolled back to app0 on reset without confirming the slot.
+- A signed Storage Hub image subsequently booted app1 and reported committed after the health check. Recovery by UART was exercised during reflashing.
+
+See [Hardware validation](HARDWARE_TESTS.md) for remaining disconnect, power-loss, unsupported-media, near-full and endurance tests.

@@ -27,6 +27,6 @@ $sig = [Convert]::ToBase64String([IO.File]::ReadAllBytes($sigFile))
 curl.exe --fail-with-body -u admin -X PUT -H 'X-Storage-Request: 1' -H "X-Firmware-Signature: $sig" --data-binary "@$image" http://192.168.4.1/api/firmware
 ```
 
-After HTTP 201, use `curl.exe --fail-with-body -u admin -X POST -H 'X-Storage-Request: 1' http://192.168.4.1/api/firmware/boot`. Activation ejects USB, selects the inactive slot and reboots. On pending verification, the boot checks physical memory, the USB host, page cache and HTTP initialization. Keep UART available. Hardware verification of activation and rollback is pending. [Espressif OTA and rollback](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/ota.html)
+After HTTP 201, use `curl.exe --fail-with-body -u admin -X POST -H 'X-Storage-Request: 1' http://192.168.4.1/api/firmware/boot`. Activation ejects USB, selects the inactive slot and reboots. On pending verification, the boot checks physical memory, the USB host, page cache and HTTP initialization. Keep UART available. Activation, health confirmation, and rollback of an unconfirmed image passed bench testing on the N16R8. [Espressif OTA and rollback](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/ota.html)
 
 Signed OTA authenticates firmware while this application is running. It leaves eFuses, hardware Secure Boot, anti-rollback and flash encryption untouched. Treat those as separate provisioning choices.
