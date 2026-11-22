@@ -1,4 +1,5 @@
 #include "mm_io.h"
+#include <Arduino.h>
 #include "usb_msc.h"
 #include "esp_rom_crc.h"
 #include <cerrno>
@@ -107,6 +108,10 @@ bool mm_io_write_page(mm_page_id_t id, const uint8_t* buffer) {
                           fwrite(buffer, 1, MM_PAGE_SIZE, file) == MM_PAGE_SIZE &&
                           fflush(file) == 0 && fsync(fileno(file)) == 0;
     const bool closed = fclose(file) == 0;
+    // A checked failure must not leave a newer, readable record selected.
+    if ((!complete || !closed) && is_usb_mounted()) {
+        if (unlink(path) != 0) Serial.println("[MM] Failed to discard incomplete page record.");
+    }
     invalidate_usb_capacity();
     return complete && closed && is_usb_mounted();
 }

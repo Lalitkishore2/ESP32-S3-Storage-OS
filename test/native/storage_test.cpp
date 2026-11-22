@@ -75,6 +75,12 @@ static void test_disk_records() {
     assert(mm_io_write_page(1, a.data()));
     assert(mm_io_write_page(1, b.data()));
     assert(mm_io_read_page(1, out.data()) && out == b);
+    fail_sync = true;
+    assert(!mm_io_write_page(1, a.data()));
+    fail_sync = false;
+    assert(mm_io_read_page(1, out.data()) && out == b);
+    assert(mm_io_write_page(1, a.data()));
+    assert(mm_io_write_page(1, b.data()));
 
     // Interrupted newer record, then a checksum mismatch in the repaired record.
     assert(truncate(MM_CACHE_DIR "/pg_00000001.pb", 36) == 0);
