@@ -1,0 +1,52 @@
+name: Firmware and storage tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install tools
+        run: |
+          python -m pip install platformio==6.2.0
+          sudo apt-get update
+          sudo apt-get install -y cppcheck
+      - name: Check firmware source and dashboard
+        run: |
+          python scripts/check_credentials.py
+          python scripts/check_dashboard.py
+          cppcheck --platform=unix32 --enable=warning,performance,portability --std=c++17 --error-exitcode=1 -I include src/main.cpp src/mm_io.cpp src/mm_manager.cpp src/mm_page_table.cpp src/ota_update.cpp src/storage_hub_app.cpp src/storage_path.cpp src/storage_service.cpp src/usb_msc.cpp src/web_server.cpp src/examples/usb_inspect.cpp
+      - name: Run native tests with sanitizers
+        run: python scripts/test_native.py
+      - name: Build both firmware profiles
+        run: pio run -e esp32-s3-devkitc-1 -e usb-inspect
+      - name: Validate partition layout and application images
+        run: python scripts/validate_build.py .pio/build/esp32-s3-devkitc-1 .pio/build/usb-inspect
+      - name: Check documentation and package UART flash files
+        run: |
+          test -s README.md && test -s SECURITY.md && test -s docs/AUDIT.md && test -s docs/HARDWARE_TESTS.md
+          mkdir -p artifacts
+          for profile in esp32-s3-devkitc-1 usb-inspect; do
+            mkdir "artifacts/$profile"
+            cp ".pio/build/$profile/"{bootloader,firmware,partitions}.bin "artifacts/$profile/"
+            cp "$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" "artifacts/$profile/"
+            (cd "artifacts/$profile" && sha256sum *.bin > SHA256SUMS)
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp32-s3-n16r8-uart-images
+          path: artifacts/
+          if-no-files-found: error

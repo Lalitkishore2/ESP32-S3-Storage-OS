@@ -1,0 +1,32 @@
+# Security
+
+Rotate all Wi-Fi credentials that appeared in earlier revisions. Public Git history and existing firmware images can retain them. Treat flash backups as private.
+
+The network starts after physical UART provisioning. The default build stores credentials in unencrypted NVS. HTTP Basic provides no application-layer encryption, so use the hotspot with trusted clients only. An administrator must authenticate before accessing files or telemetry. Writes require the custom header and enforce the same origin when a browser supplies Origin. Five failed logins trigger a ten-second device-wide cooldown.
+
+## Signed OTA
+
+The default build omits the firmware routes. To enable them, put only a trusted ECDSA P-256 **public** key in ignored `include/ota_trust.h`. Keep the private signing key offline and outside this repository.
+
+```cpp
+#pragma once
+static const char ota_public_key_pem[] = R"PEM(-----BEGIN PUBLIC KEY-----
+<base64 public key>
+-----END PUBLIC KEY-----
+)PEM";
+```
+
+Flash this build over UART. Sign the exact next application image with ECDSA/SHA-256. Keep the same trusted public key in new firmware builds that should accept further updates.
+
+```powershell
+$image = '.pio/build/esp32-s3-devkitc-1/firmware.bin'
+$sigFile = Join-Path $env:TEMP 'storage-hub-release.sig'
+& openssl dgst -sha256 -sign C:/secure/offline-signing-private.pem -out $sigFile $image
+if ($LASTEXITCODE -ne 0) { throw 'Signing failed' }
+$sig = [Convert]::ToBase64String([IO.File]::ReadAllBytes($sigFile))
+curl.exe --fail-with-body -u admin -X PUT -H 'X-Storage-Request: 1' -H "X-Firmware-Signature: $sig" --data-binary "@$image" http://192.168.4.1/api/firmware
+```
+
+After HTTP 201, use `curl.exe --fail-with-body -u admin -X POST -H 'X-Storage-Request: 1' http://192.168.4.1/api/firmware/boot`. Activation ejects USB, selects the inactive slot and reboots. On pending verification, the boot checks physical memory, the USB host, page cache and HTTP initialization. Keep UART available. Hardware verification of activation and rollback is pending. [Espressif OTA and rollback](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/ota.html)
+
+Signed OTA authenticates firmware while this application is running. It leaves eFuses, hardware Secure Boot, anti-rollback and flash encryption untouched. Treat those as separate provisioning choices.
