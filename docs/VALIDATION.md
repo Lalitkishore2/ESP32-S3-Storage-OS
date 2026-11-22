@@ -30,3 +30,5 @@ The primary build reports 153,756 fewer bytes of flash usage and 30,032 fewer by
 - A signed Storage Hub image subsequently booted app1 and reported committed after the health check. That exact image passed three more 1 MiB round trips at 0.352 MiB/s upload and 0.236 MiB/s download, followed by successful eject. The standard image was then restored by UART. It booted app0 with OTA disabled and reported USB waiting and zero capacity while the drive was unplugged.
 
 See [Hardware validation](HARDWARE_TESTS.md) for remaining disconnect, power-loss, unsupported-media, near-full and endurance tests.
+
+After the no-drive boot, the same FAT32 drive mounted without a reset at 587 seconds of uptime. Three additional 1 MiB file round trips passed at 0.321 MiB/s upload and 0.228 MiB/s download. The Windows Wi-Fi connection dropped during an attempted longer read before any USB removal. No active USB-disconnect result was recorded.
