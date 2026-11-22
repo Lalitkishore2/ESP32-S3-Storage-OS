@@ -34,7 +34,10 @@ jobs:
       - name: Build both firmware profiles
         run: pio run -e esp32-s3-devkitc-1 -e usb-inspect
       - name: Validate partition layout and application images
-        run: python scripts/validate_build.py .pio/build/esp32-s3-devkitc-1 .pio/build/usb-inspect
+        run: |
+          python scripts/validate_build.py .pio/build/esp32-s3-devkitc-1 .pio/build/usb-inspect
+          python scripts/test_image_validation.py .pio/build/esp32-s3-devkitc-1/firmware.bin
+          python scripts/test_image_validation.py .pio/build/usb-inspect/firmware.bin
       - name: Check documentation and package UART flash files
         run: |
           test -s README.md && test -s SECURITY.md && test -s docs/AUDIT.md && test -s docs/HARDWARE_TESTS.md
