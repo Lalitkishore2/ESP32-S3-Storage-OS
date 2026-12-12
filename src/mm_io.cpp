@@ -1,286 +1,130 @@
 #include "mm_io.h"
-#include "config.h"
-#include "usb_msc.h"
 #include <Arduino.h>
+#include "usb_msc.h"
+#include "esp_rom_crc.h"
+#include <cerrno>
 #include <cstdio>
-#include <cstring>
 #include <sys/stat.h>
+#include <unistd.h>
 
-// =========================================================================
-// Internal State
-// =========================================================================
+namespace {
+constexpr uint32_t page_magic = 0x31475053; // "SPG1", little endian
+struct PageHeader {
+    uint32_t magic;
+    uint32_t id;
+    uint32_t generation;
+    uint32_t length;
+    uint32_t data_crc;
+    uint32_t header_crc;
+};
+static_assert(sizeof(PageHeader) == 24, "Unexpected on-disk header layout");
 
-static QueueHandle_t  s_io_queue = NULL;
-static TaskHandle_t   s_io_task_handle = NULL;
-static volatile bool  s_io_running = false;
+enum class Record { Missing, Corrupt, Unreadable, Valid };
 
-// =========================================================================
-// Logging
-// =========================================================================
-
-static void io_log(int level, const char* fmt, ...) {
-    if (level > MM_DEBUG_LOG_LEVEL) return;
-    char buf[200];
-    va_list args;
-    va_start(args, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, args);
-    va_end(args);
-    Serial.printf("[MM:IO] %s\n", buf);
+void page_path(mm_page_id_t id, char (&path)[96], const char* extension) {
+    snprintf(path, sizeof(path), "%s/pg_%08X.%s", MM_CACHE_DIR,
+             static_cast<unsigned>(id), extension);
 }
 
-// =========================================================================
-// File Path Helper
-// =========================================================================
-
-void mm_io_page_path(mm_page_id_t page_id, char* out_path, size_t max_len) {
-    snprintf(out_path, max_len, "%s/pg_%08X.bin", MM_CACHE_DIR, page_id);
+uint32_t header_crc(const PageHeader& header) {
+    return esp_rom_crc32_le(0, reinterpret_cast<const uint8_t*>(&header),
+                            offsetof(PageHeader, header_crc));
 }
 
-// =========================================================================
-// Core I/O Operations (called from worker task context)
-// =========================================================================
-
-static bool do_read_page(mm_page_id_t page_id, uint8_t* buffer) {
-    if (!is_usb_mounted() || !buffer) return false;
-
-    char path[64];
-    mm_io_page_path(page_id, path, sizeof(path));
-
-    unsigned long start = millis();
-    FILE* f = fopen(path, "rb");
-    if (!f) {
-        io_log(3, "Page %u file not found: %s", page_id, path);
-        return false;
+Record read_record(mm_page_id_t id, const char* extension, uint8_t* output, uint32_t& generation) {
+    if (!is_usb_mounted()) return Record::Unreadable;
+    char path[96];
+    page_path(id, path, extension);
+    FILE* file = fopen(path, "rb");
+    if (!file) return errno == ENOENT ? Record::Missing : Record::Unreadable;
+    PageHeader header{};
+    Record state = Record::Corrupt;
+    if (fread(&header, 1, sizeof(header), file) == sizeof(header) &&
+        header.magic == page_magic && header.id == id && header.length == MM_PAGE_SIZE &&
+        header.header_crc == header_crc(header)) {
+        uint8_t scratch[512]{};
+        static_assert(MM_PAGE_SIZE % sizeof(scratch) == 0, "Page must contain whole read chunks");
+        uint32_t crc = 0;
+        size_t offset = 0;
+        for (; offset < MM_PAGE_SIZE; offset += sizeof(scratch)) {
+            uint8_t* target = output ? output + offset : scratch;
+            if (fread(target, 1, sizeof(scratch), file) != sizeof(scratch)) break;
+            crc = esp_rom_crc32_le(crc, target, sizeof(scratch));
+        }
+        if (offset == MM_PAGE_SIZE && crc == header.data_crc && fgetc(file) == EOF) {
+            state = Record::Valid;
+            generation = header.generation;
+        }
     }
+    const bool io_error = ferror(file) != 0;
+    if (fclose(file) != 0 || io_error || !is_usb_mounted()) return Record::Unreadable;
+    return state;
+}
 
-    size_t read = fread(buffer, 1, MM_PAGE_SIZE, f);
-    fclose(f);
+bool read_legacy(mm_page_id_t id, uint8_t* buffer) {
+    char path[96];
+    page_path(id, path, "bin");
+    FILE* file = fopen(path, "rb");
+    if (!file) return false;
+    const bool complete = fread(buffer, 1, MM_PAGE_SIZE, file) == MM_PAGE_SIZE &&
+                          fgetc(file) == EOF && !ferror(file);
+    return fclose(file) == 0 && complete && is_usb_mounted();
+}
+}
 
-    unsigned long elapsed = millis() - start;
-    if (read == MM_PAGE_SIZE) {
-        io_log(3, "Read page %u from USB (%u bytes, %lums)", page_id, read, elapsed);
-        return true;
+bool mm_io_read_page(mm_page_id_t id, uint8_t* buffer) {
+    if (!is_usb_mounted() || !buffer || id == MM_INVALID_PAGE_ID) return false;
+    uint32_t first = 0, second = 0;
+    const auto a = read_record(id, "pa", buffer, first);
+    const auto b = read_record(id, "pb", nullptr, second);
+    if (a == Record::Unreadable || b == Record::Unreadable) return false;
+    if (b == Record::Valid && (a != Record::Valid || second > first)) {
+        return read_record(id, "pb", buffer, second) == Record::Valid;
     }
-
-    io_log(1, "ERROR: Partial read page %u: %u/%u bytes", page_id, read, MM_PAGE_SIZE);
+    if (a == Record::Valid) return true;
+    if (a == Record::Missing && b == Record::Missing) return read_legacy(id, buffer);
     return false;
 }
 
-static bool do_write_page(mm_page_id_t page_id, const uint8_t* buffer) {
-    if (!is_usb_mounted() || !buffer) return false;
+bool mm_io_write_page(mm_page_id_t id, const uint8_t* buffer) {
+    if (!is_usb_mounted() || !buffer || id == MM_INVALID_PAGE_ID) return false;
+    if (mkdir(MM_CACHE_DIR, 0700) != 0 && errno != EEXIST) return false;
+    uint32_t first = 0, second = 0;
+    const auto a = read_record(id, "pa", nullptr, first);
+    const auto b = read_record(id, "pb", nullptr, second);
+    if (a == Record::Unreadable || b == Record::Unreadable) return false;
+    const bool keep_first = a == Record::Valid && (b != Record::Valid || first >= second);
+    const uint32_t generation = keep_first ? first : second;
+    if (generation == UINT32_MAX || !is_usb_mounted()) return false;
+    char path[96];
+    page_path(id, path, keep_first ? "pb" : "pa");
+    FILE* file = fopen(path, "wb");
+    if (!file) return false;
 
-    char path[64];
-    mm_io_page_path(page_id, path, sizeof(path));
-
-    unsigned long start = millis();
-    FILE* f = fopen(path, "wb");
-    if (!f) {
-        io_log(1, "ERROR: Cannot open for write: %s", path);
-        return false;
+    PageHeader header{page_magic, id, generation + 1, MM_PAGE_SIZE,
+                      esp_rom_crc32_le(0, buffer, MM_PAGE_SIZE), 0};
+    header.header_crc = header_crc(header);
+    const bool complete = fwrite(&header, 1, sizeof(header), file) == sizeof(header) &&
+                          fwrite(buffer, 1, MM_PAGE_SIZE, file) == MM_PAGE_SIZE &&
+                          fflush(file) == 0 && fsync(fileno(file)) == 0;
+    const bool closed = fclose(file) == 0;
+    // A checked failure must not leave a newer, readable record selected.
+    if ((!complete || !closed) && is_usb_mounted()) {
+        if (unlink(path) != 0) Serial.println("[MM] Failed to discard incomplete page record.");
     }
-
-    size_t written = fwrite(buffer, 1, MM_PAGE_SIZE, f);
-    fflush(f);
-    fclose(f);
-
-    unsigned long elapsed = millis() - start;
-    if (written == MM_PAGE_SIZE) {
-        io_log(3, "Wrote page %u to USB (%u bytes, %lums)", page_id, written, elapsed);
-        sync_usb_fatfs();  // Commit FAT directory to physical media
-        return true;
-    }
-
-    io_log(1, "ERROR: Partial write page %u: %u/%u bytes", page_id, written, MM_PAGE_SIZE);
-    return false;
+    invalidate_usb_capacity();
+    return complete && closed && is_usb_mounted();
 }
 
-// =========================================================================
-// Worker Task — processes I/O requests from the queue
-// =========================================================================
-
-static void mm_io_task(void* arg) {
-    mm_io_request_t req;
-    io_log(2, "I/O worker task started on core %d", xPortGetCoreID());
-
-    while (s_io_running) {
-        if (xQueueReceive(s_io_queue, &req, pdMS_TO_TICKS(100)) == pdTRUE) {
-            bool success = false;
-
-            switch (req.type) {
-                case MM_IO_READ:
-                    success = do_read_page(req.page_id, req.buffer);
-                    break;
-
-                case MM_IO_WRITE:
-                    success = do_write_page(req.page_id, req.buffer);
-                    break;
-
-                case MM_IO_FLUSH:
-                    // Flush is handled synchronously via mm_io_flush_dirty()
-                    success = true;
-                    break;
-            }
-
-            req.success = success;
-
-            // Signal completion if semaphore provided
-            if (req.done_sem) {
-                xSemaphoreGive(req.done_sem);
-            }
-        }
-    }
-
-    io_log(2, "I/O worker task exiting");
-    vTaskDelete(NULL);
-}
-
-// =========================================================================
-// Public API
-// =========================================================================
-
-bool mm_io_init() {
-    if (s_io_running) {
-        io_log(2, "Already initialized");
-        return true;
-    }
-
-    s_io_queue = xQueueCreate(16, sizeof(mm_io_request_t));
-    if (!s_io_queue) {
-        io_log(1, "ERROR: Failed to create I/O queue");
-        return false;
-    }
-
-    s_io_running = true;
-
-    BaseType_t ret = xTaskCreatePinnedToCore(
-        mm_io_task,
-        "mm_io_task",
-        8192,           // 8 KB stack (file I/O needs more)
-        NULL,
-        2,              // Priority 2 (above idle, below USB Host)
-        &s_io_task_handle,
-        0               // Core 0 (same as USB Host for thread safety)
-    );
-
-    if (ret != pdPASS) {
-        io_log(1, "ERROR: Failed to create I/O worker task");
-        s_io_running = false;
-        vQueueDelete(s_io_queue);
-        s_io_queue = NULL;
-        return false;
-    }
-
-    // Create cache directory on USB if needed
-    struct stat st;
-    if (stat(MM_CACHE_DIR, &st) != 0) {
-        if (mkdir(MM_CACHE_DIR, 0777) == 0) {
-            io_log(2, "Created cache directory: %s", MM_CACHE_DIR);
-        } else {
-            io_log(1, "WARNING: Could not create cache dir: %s", MM_CACHE_DIR);
-        }
-    }
-
-    io_log(2, "Async I/O engine initialized (queue depth: 16, task stack: 8KB)");
-    return true;
-}
-
-void mm_io_shutdown() {
-    if (!s_io_running) return;
-
-    s_io_running = false;
-
-    // Wait for task to exit
-    if (s_io_task_handle) {
-        vTaskDelay(pdMS_TO_TICKS(200));
-        s_io_task_handle = NULL;
-    }
-
-    if (s_io_queue) {
-        vQueueDelete(s_io_queue);
-        s_io_queue = NULL;
-    }
-
-    io_log(2, "Async I/O engine shut down");
-}
-
-bool mm_io_read_page(mm_page_id_t page_id, uint8_t* buffer, SemaphoreHandle_t done_sem) {
-    if (!s_io_running || !s_io_queue) return false;
-
-    mm_io_request_t req = {};
-    req.type     = MM_IO_READ;
-    req.page_id  = page_id;
-    req.buffer   = buffer;
-    req.length   = MM_PAGE_SIZE;
-    req.done_sem = done_sem;
-    req.success  = false;
-
-    if (xQueueSend(s_io_queue, &req, pdMS_TO_TICKS(1000)) != pdTRUE) {
-        io_log(1, "ERROR: I/O queue full, read page %u dropped", page_id);
-        return false;
-    }
-
-    return true;
-}
-
-bool mm_io_write_page(mm_page_id_t page_id, const uint8_t* buffer, SemaphoreHandle_t done_sem) {
-    if (!s_io_running || !s_io_queue) return false;
-
-    mm_io_request_t req = {};
-    req.type     = MM_IO_WRITE;
-    req.page_id  = page_id;
-    req.buffer   = (uint8_t*)buffer;  // const-cast safe: worker only reads for writes
-    req.length   = MM_PAGE_SIZE;
-    req.done_sem = done_sem;
-    req.success  = false;
-
-    if (xQueueSend(s_io_queue, &req, pdMS_TO_TICKS(1000)) != pdTRUE) {
-        io_log(1, "ERROR: I/O queue full, write page %u dropped", page_id);
-        return false;
-    }
-
-    return true;
-}
-
-uint32_t mm_io_flush_dirty(PageTable* page_table, uint8_t* psram_cache) {
-    if (!page_table || !psram_cache || !is_usb_mounted()) return 0;
-
-    mm_page_entry_t* dirty[MM_CACHE_PAGES];
-    uint32_t count = page_table->get_dirty_pages(dirty, MM_CACHE_PAGES);
-
-    if (count == 0) return 0;
-
-    io_log(2, "Flushing %u dirty pages to USB...", count);
+uint32_t mm_io_flush_dirty(PageTable* table, uint8_t* cache) {
     uint32_t flushed = 0;
-    unsigned long start = millis();
-
-    for (uint32_t i = 0; i < count; i++) {
-        mm_page_entry_t* entry = dirty[i];
-        uint8_t* page_data = psram_cache + entry->psram_offset;
-
-        if (do_write_page(entry->page_id, page_data)) {
-            entry->dirty = false;
-            flushed++;
-        } else {
-            io_log(1, "ERROR: Failed to flush page %u", entry->page_id);
+    for (int i = 0; i < MM_CACHE_PAGES && is_usb_mounted(); ++i) {
+        auto* entry = table->entry_at(i);
+        if (entry->valid && entry->dirty &&
+            mm_io_write_page(entry->page_id, cache + entry->psram_offset)) {
+            table->mark_clean(entry->page_id);
+            ++flushed;
         }
     }
-
-    unsigned long elapsed = millis() - start;
-    io_log(2, "Flushed %u/%u dirty pages in %lums (%.1f KB/s)",
-           flushed, count, elapsed,
-           elapsed > 0 ? (flushed * MM_PAGE_SIZE / 1024.0f) / (elapsed / 1000.0f) : 0.0f);
-
     return flushed;
-}
-
-bool mm_io_delete_page(mm_page_id_t page_id) {
-    char path[64];
-    mm_io_page_path(page_id, path, sizeof(path));
-    
-    if (remove(path) == 0) {
-        io_log(3, "Deleted page file: %s", path);
-        return true;
-    }
-    // File didn't exist — that's fine
-    return true;
 }

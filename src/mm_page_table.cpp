@@ -52,7 +52,7 @@ mm_page_entry_t* PageTable::lookup(mm_page_id_t page_id) {
     for (uint32_t probe = 0; probe < HASH_BUCKETS; probe++) {
         uint32_t idx = (bucket + probe) & (HASH_BUCKETS - 1);
         int16_t slot = m_hashmap[idx];
-        if (slot < 0) return nullptr; // empty bucket = miss
+        if (slot == -1) return nullptr;
         if (m_entries[slot].valid && m_entries[slot].page_id == page_id) {
             return &m_entries[slot];
         }
@@ -61,6 +61,8 @@ mm_page_entry_t* PageTable::lookup(mm_page_id_t page_id) {
 }
 
 mm_page_entry_t* PageTable::insert(mm_page_id_t page_id, mm_tier_t tier) {
+    if (page_id == MM_INVALID_PAGE_ID) return nullptr;
+    if (auto* existing = lookup(page_id)) return existing;
     for (int i = 0; i < MM_CACHE_PAGES; i++) {
         if (!m_entries[i].valid) {
             m_entries[i].page_id      = page_id;
@@ -125,15 +127,18 @@ bool PageTable::remove(mm_page_id_t page_id) {
     else m_prob_count--;
     m_used_count--;
 
-    // Remove from hash map
+    // Reinsert the remainder of the collision cluster into the cleared buckets.
+    const uint32_t mask = HASH_BUCKETS - 1;
     uint32_t bucket = hash_slot(page_id);
-    for (uint32_t probe = 0; probe < HASH_BUCKETS; probe++) {
-        uint32_t idx = (bucket + probe) & (HASH_BUCKETS - 1);
-        if (m_hashmap[idx] < 0) break;
-        if (m_entries[m_hashmap[idx]].page_id == page_id) {
-            m_hashmap[idx] = -1;
-            break;
-        }
+    const auto entry_index = static_cast<int16_t>(entry - m_entries);
+    while (m_hashmap[bucket] != entry_index) bucket = (bucket + 1) & mask;
+    m_hashmap[bucket] = -1;
+    for (uint32_t next = (bucket + 1) & mask; m_hashmap[next] >= 0; next = (next + 1) & mask) {
+        const int16_t slot = m_hashmap[next];
+        m_hashmap[next] = -1;
+        uint32_t home = hash_slot(m_entries[slot].page_id);
+        while (m_hashmap[home] >= 0) home = (home + 1) & mask;
+        m_hashmap[home] = slot;
     }
 
     entry->valid   = false;
@@ -245,15 +250,17 @@ mm_page_entry_t* PageTable::entry_at(uint32_t index) {
 
 int PageTable::find_lru_in_segment(mm_slru_segment_t segment) {
     int best_idx = -1;
-    TickType_t oldest_ticks = 0xFFFFFFFF;
+    TickType_t oldest_age = 0;
+    const TickType_t now = xTaskGetTickCount();
 
     for (int i = 0; i < MM_CACHE_PAGES; i++) {
         if (!m_entries[i].valid) continue;
         if (m_entries[i].pinned) continue;
         if (m_entries[i].slru_segment != segment) continue;
 
-        if (m_entries[i].last_access < oldest_ticks) {
-            oldest_ticks = m_entries[i].last_access;
+        const TickType_t age = now - m_entries[i].last_access;
+        if (best_idx < 0 || age > oldest_age) {
+            oldest_age = age;
             best_idx = i;
         }
     }

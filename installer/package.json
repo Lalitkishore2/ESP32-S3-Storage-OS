@@ -1,0 +1,1 @@
+{"name":"storage-hub-installer","private":true,"type":"module","scripts":{"build":"node test-program.mjs && node build.mjs"},"dependencies":{"@noble/hashes":"1.8.0","esbuild":"0.28.2","esptool-js":"0.7.1"}}

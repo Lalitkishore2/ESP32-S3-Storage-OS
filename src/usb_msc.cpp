@@ -1,243 +1,360 @@
 #include "usb_msc.h"
+#include "ntfs_reader.h"
 #include "config.h"
-#include "mm_journal.h"
 #include "mm_manager.h"
 #include "usb/usb_host.h"
 #include "usb/msc_host.h"
+#include "esp_private/msc_scsi_bot.h"
 #include "usb/msc_host_vfs.h"
-#include "esp_vfs_fat.h"
-#include "esp_err.h"
 #include "ff.h"
-#include "diskio.h"
+#include <atomic>
 #include <cstring>
 
-static volatile bool s_usb_mounted = false;
-static msc_host_device_handle_t s_msc_device = NULL;
-static msc_host_vfs_handle_t s_vfs_handle = NULL;
-static TaskHandle_t s_usb_host_task_handle = NULL;
-static TaskHandle_t s_msc_app_task_handle = NULL;
-static QueueHandle_t s_msc_event_queue = NULL;
+static SemaphoreHandle_t s_storage_lock;
+static QueueHandle_t s_events;
+static msc_host_device_handle_t s_device;
+static msc_host_vfs_handle_t s_vfs;
+static std::atomic<msc_host_device_handle_t> s_mounted_device{nullptr};
+static std::atomic<uint32_t> s_generation{0};
+static std::atomic<bool> s_event_overflow{false};
+enum class UsbState { Uninitialized, Waiting, Mounting, Mounted, Ejected, Disconnected, NotReady, MountFailed, Fault };
+static std::atomic<UsbState> s_state{UsbState::Uninitialized};
+static bool s_teardown_failed;
+static uint64_t s_total;
+static uint64_t s_free;
+static TickType_t s_capacity_tick;
+static bool s_capacity_valid;
+static bool s_initialized;
+static NtfsReader s_reader;
+static bool s_ntfs;
+static StorageSpecs specs{};
+static std::atomic<const char*> issue{""};
+const char* usb_issue() { return issue.load(); }
 
-// Cached disk stats to avoid expensive f_getfree() on every poll
-static uint64_t s_cached_total = 0;
-static uint64_t s_cached_free  = 0;
-static TickType_t s_cache_tick  = 0;
-static const TickType_t CACHE_REFRESH_MS = 5000;
-
-static void msc_event_cb(const msc_host_event_t *event, void *arg) {
-    if (s_msc_event_queue) {
-        xQueueSend(s_msc_event_queue, event, 0);
+// Report MBR geometry only. No volume selection or partition changes.
+static void describe_layout(const uint8_t* b, uint32_t sectors) {
+    if (b[510] != 0x55 || b[511] != 0xaa || !memcmp(b+3,"EXFAT   ",8) ||
+        !memcmp(b+3,"NTFS    ",8) || !memcmp(b+54,"FAT",3) || !memcmp(b+82,"FAT",3)) return;
+    for (unsigned i = 446; i < 510; i += 16) {
+        if (b[i+4] == 0xee) {
+            strcpy(specs.layout, "GPT");
+            return;
+        }
+        uint32_t start, count;
+        memcpy(&start, b+i+8, 4);
+        memcpy(&count, b+i+12, 4);
+        if (!count || start >= sectors || count > sectors-start) continue;
+        const size_t len = strlen(specs.layout);
+        snprintf(specs.layout+len, sizeof(specs.layout)-len, "%s%02X @ %lu + %lu",
+                 len ? ", " : "MBR ", unsigned(b[i+4]), (unsigned long)start, (unsigned long)count);
     }
 }
+StorageSpecs usb_specs() { return is_usb_mounted() ? specs : StorageSpecs{}; }
 
-static void msc_app_task(void *arg) {
-    msc_host_event_t event;
+// Treat USB descriptors as untrusted. Keep dashboard JSON and the UART ASCII-safe.
+static void descriptor(char (&out)[49], const wchar_t (&in)[MSC_STR_DESC_SIZE]) {
+    size_t n = 0;
+    while (n < sizeof(out)-1 && n < MSC_STR_DESC_SIZE && in[n]) {
+        const auto c = in[n];
+        out[n++] = c >= 32 && c <= 126 && c != '"' && c != '\\' ? static_cast<char>(c) : '?';
+    }
+    out[n] = 0;
+}
+NtfsReader* usb_ntfs() { return s_ntfs ? &s_reader : nullptr; }
+
+UsbStorageLock::UsbStorageLock()
+    : locked_(s_storage_lock && xSemaphoreTakeRecursive(s_storage_lock, pdMS_TO_TICKS(2000)) == pdTRUE) {}
+
+UsbStorageLock::~UsbStorageLock() {
+    if (locked_) xSemaphoreGiveRecursive(s_storage_lock);
+}
+
+bool is_usb_mounted() { return s_mounted_device.load() != nullptr; }
+uint32_t usb_media_generation() { return s_generation.load(); }
+
+const char* usb_mount_state() {
+    switch (s_state.load()) {
+        case UsbState::Uninitialized: return "uninitialized";
+        case UsbState::Waiting: return "waiting";
+        case UsbState::Mounting: return "mounting";
+        case UsbState::Mounted: return "mounted";
+        case UsbState::Ejected: return "ejected";
+        case UsbState::Disconnected: return "disconnected";
+        case UsbState::NotReady: return "device_not_ready";
+        case UsbState::MountFailed: return "mount_failed";
+        case UsbState::Fault: return "fault";
+    }
+    return "fault";
+}
+
+static void msc_event_cb(const msc_host_event_t* event, void*) {
+    if (event->event == msc_host_event_t::MSC_DEVICE_DISCONNECTED) {
+        auto expected = event->device.handle;
+        if (s_mounted_device.compare_exchange_strong(expected, nullptr)) {
+            s_state.store(UsbState::Disconnected);
+        }
+    }
+    if (xQueueSend(s_events, event, 0) != pdTRUE) s_event_overflow.store(true);
+}
+
+static bool release_device() {
+    if (s_teardown_failed) return false;
+    s_mounted_device.store(nullptr);
+    s_capacity_valid = false;
+    s_ntfs = false;
+    specs = {};
+    s_total = s_free = 0;
+    if (s_vfs) {
+        auto vfs = s_vfs;
+        s_vfs = nullptr;
+        esp_err_t err = msc_host_vfs_unregister(vfs);
+        if (err != ESP_OK) {
+            Serial.printf("[USB] Unregister failed: %s\n", esp_err_to_name(err));
+            s_teardown_failed = true;
+            s_state.store(UsbState::Fault);
+            return false;
+        }
+    }
+    if (s_device) {
+        auto device = s_device;
+        s_device = nullptr;
+        // The driver can partially free the object before reporting failure.
+        esp_err_t err = msc_host_uninstall_device(device);
+        if (err != ESP_OK) {
+            Serial.printf("[USB] Device release failed: %s\n", esp_err_to_name(err));
+            s_teardown_failed = true;
+            s_state.store(UsbState::Fault);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool usb_eject() {
+    UsbStorageLock lock;
+    if (!lock || !is_usb_mounted()) return false;
+    if (!s_ntfs && mm_is_ready() && !mm_flush_all()) return false;
+    if (!is_usb_mounted()) return false;
+    if (!release_device()) return false;
+    s_state.store(UsbState::Ejected);
+    return true;
+}
+
+// Observe the pinned MSC driver's existing REQUEST SENSE without issuing
+// any additional commands to the disk. Retry only a not-ready response.
+static std::atomic<bool> s_not_ready{false};
+extern "C" esp_err_t __real_scsi_cmd_sense(msc_host_device_handle_t, scsi_sense_data_t*);
+extern "C" esp_err_t __wrap_scsi_cmd_sense(msc_host_device_handle_t dev, scsi_sense_data_t* sense) {
+    *sense = {};
+    const auto result = __real_scsi_cmd_sense(dev, sense);
+    if (result == ESP_OK) {
+        Serial.printf("[USB] SCSI sense %02X/%02X/%02X\n", sense->key, sense->code, sense->code_q);
+        s_not_ready.store(sense->key == 2);
+    }
+    return result;
+}
+
+static void mount_device(uint8_t address) {
+    if (s_device || s_teardown_failed) return;
+    Serial.println("[USB] MSC device detected.");
+    issue.store("");
+    s_state.store(UsbState::Mounting);
+    esp_err_t err;
+    for (unsigned attempt = 0; ; ++attempt) {
+        s_not_ready.store(false);
+        err = msc_host_install_device(address, &s_device);
+        if (err == ESP_OK || !s_not_ready.load() || attempt == 5 ||
+            uxQueueMessagesWaiting(s_events)) break;
+        Serial.println("[USB] Waiting for disk spin-up.");
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (uxQueueMessagesWaiting(s_events)) break;
+    }
+    if (err != ESP_OK) {
+        Serial.printf("[USB] Enumeration failed: %s\n", esp_err_to_name(err));
+        s_device = nullptr;
+        issue.store(s_not_ready.load() ? "USB adapter detected. Check disk spin-up and enclosure power." :
+                    "USB device detected but initialization failed. Check power and the data cable.");
+        s_state.store(s_not_ready.load() ? UsbState::NotReady : UsbState::MountFailed);
+        return;
+    }
+    msc_host_device_info_t info{};
+    err = msc_host_get_device_info(s_device, &info);
+    if (err != ESP_OK || info.sector_size != 512) {
+        issue.store(err == ESP_OK ? "This drive requires a different sector size. Only 512-byte sectors are supported." :
+                    "The USB adapter did not report disk geometry.");
+        Serial.println("[USB] Cannot identify drive or unsupported logical sector size.");
+        if (release_device()) s_state.store(UsbState::MountFailed);
+        return;
+    }
+    Serial.printf("[USB] Last LBA %lu, sector size %lu\n", (unsigned long)info.sector_count, (unsigned long)info.sector_size);
+    // usb-host-msc 1.1.4 reports READ CAPACITY(10)'s last LBA as sector_count.
+    // UINT32_MAX requires READ CAPACITY(16), unavailable in this driver.
+    const uint32_t sectors = info.sector_count == UINT32_MAX ? 0 : info.sector_count + 1;
+    specs.device_bytes = uint64_t(sectors) * info.sector_size;
+    specs.sector_bytes = info.sector_size;
+    specs.vendor = info.idVendor;
+    specs.product = info.idProduct;
+    descriptor(specs.manufacturer, info.iManufacturer);
+    descriptor(specs.model, info.iProduct);
+    const auto probe = s_reader.mount([](uint32_t sector, void* data) {
+        if (msc_host_read_sector(s_device, sector, data, 512) != ESP_OK) return false;
+        if (!sector) describe_layout(static_cast<const uint8_t*>(data), specs.device_bytes / 512);
+        return true;
+    }, sectors);
+    if (probe == NtfsReader::Probe::Ntfs || probe == NtfsReader::Probe::Exfat) {
+        s_ntfs = true;
+        s_total = s_reader.capacity();
+        specs.format = probe == NtfsReader::Probe::Exfat ? "exFAT" : "NTFS";
+        specs.cluster_bytes = s_reader.cluster_bytes();
+        specs.start_sector = s_reader.start_sector();
+    } else if (probe == NtfsReader::Probe::FatCandidate) {
+        const esp_vfs_fat_mount_config_t config = {false, MAX_OPEN_FILES, 0};
+        err = msc_host_vfs_register(s_device, VFS_MOUNT_PATH, &config, &s_vfs);
+        if (err != ESP_OK) {
+            issue.store("No compatible FAT volume mounted. Check the partition layout on a computer.");
+            Serial.printf("[USB] FAT mount failed: %s\n", esp_err_to_name(err));
+            if (release_device()) s_state.store(UsbState::MountFailed);
+            return;
+        }
+    } else {
+        issue.store(sectors ? "Unsupported or unreadable volume. Check the filesystem and eject cleanly on a computer." :
+                    "Drive capacity exceeds this USB driver's addressing limit.");
+        Serial.println("[USB] Unsupported or unreadable partition or filesystem.");
+        if (release_device()) s_state.store(UsbState::MountFailed);
+        return;
+    }
+
+    s_generation.fetch_add(1);
+    s_state.store(UsbState::Mounted);
+    s_mounted_device.store(s_device);
+    Serial.println(s_ntfs ? "[USB] Volume mounted read-only." : "[USB] FAT volume mounted.");
+}
+
+static void msc_app_task(void*) {
     while (true) {
-        if (xQueueReceive(s_msc_event_queue, &event, pdMS_TO_TICKS(500)) == pdTRUE) {
-            if (event.event == msc_host_event_t::MSC_DEVICE_CONNECTED) {
-                Serial.printf("[USB] Event: MSC Device Connected (Address: %d)\n", event.device.address);
-                if (s_msc_device == NULL) {
-                    Serial.println("[USB] Installing MSC device...");
-                    esp_err_t err = msc_host_install_device(event.device.address, &s_msc_device);
-                    if (err != ESP_OK) {
-                        Serial.printf("[USB] Install device failed: %s (0x%X)\n", esp_err_to_name(err), err);
-                        s_msc_device = NULL;
-                        continue;
-                    }
-
-                    Serial.println("[USB] Device installed. Descriptors:");
-                    msc_host_print_descriptors(s_msc_device);
-
-                    esp_vfs_fat_mount_config_t mount_config = {
-                        .format_if_mount_failed = false,
-                        .max_files = MAX_OPEN_FILES,
-                        .allocation_unit_size = 1024
-                    };
-
-                    Serial.printf("[USB] Mounting FatFs VFS at '%s'...\n", VFS_MOUNT_PATH);
-                    err = msc_host_vfs_register(s_msc_device, VFS_MOUNT_PATH, &mount_config, &s_vfs_handle);
-                    if (err != ESP_OK) {
-                        Serial.printf("[USB] VFS register failed: %s (0x%X)\n", esp_err_to_name(err), err);
-                        msc_host_uninstall_device(s_msc_device);
-                        s_msc_device = NULL;
-                        continue;
-                    }
-
-                    s_usb_mounted = true;
-                    Serial.printf("[USB] SUCCESS: USB Storage Drive mounted at '%s'\n", VFS_MOUNT_PATH);
-
-                    // Initialize WAL journal and run crash recovery scan on mount
-                    if (mm_journal_init()) {
-                        uint32_t recovered = mm_journal_recover();
-                        if (recovered > 0) {
-                            Serial.printf("[USB] Journal Recovery: %u page writes restored/cleaned.\n", recovered);
-                        }
-                    }
-
-                    FATFS *fs = NULL;
-                    DWORD fre_clust = 0;
-                    if (f_getfree("0:", &fre_clust, &fs) == FR_OK && fs) {
-                        uint64_t total = (uint64_t)(fs->n_fatent - 2) * fs->csize * 512;
-                        uint64_t free_sp = (uint64_t)fre_clust * fs->csize * 512;
-                        Serial.printf("[USB] Capacity: %llu MB Total | %llu MB Free\n",
-                                      total / (1024 * 1024), free_sp / (1024 * 1024));
-                    }
-
-                    // Auto-create standard USB system directories
-                    mkdir("/usb/www", 0777);
-                    mkdir("/usb/apps", 0777);
-                    mkdir("/usb/logs", 0777);
-                    Serial.println("[USB] Verified system directories: /usb/www, /usb/apps, /usb/logs");
-                }
-            } else if (event.event == msc_host_event_t::MSC_DEVICE_DISCONNECTED) {
-                Serial.println("[USB] Event: MSC Device Disconnected");
-                // Force flush all dirty cache pages before unmounting
-                if (mm_is_ready()) {
-                    mm_flush_all();
-                }
-                s_usb_mounted = false;
-                if (s_vfs_handle != NULL) {
-                    msc_host_vfs_unregister(s_vfs_handle);
-                    s_vfs_handle = NULL;
-                }
-                if (s_msc_device != NULL) {
-                    msc_host_uninstall_device(s_msc_device);
-                    s_msc_device = NULL;
-                }
-                Serial.println("[USB] Drive unmounted and cleaned up.");
+        msc_host_event_t event{};
+        bool received = xQueueReceive(s_events, &event, pdMS_TO_TICKS(500)) == pdTRUE;
+        if (!received && !s_event_overflow.load()) continue;
+        while (true) {
+            UsbStorageLock lock;
+            if (!lock) continue;
+            if (s_event_overflow.exchange(false)) {
+                Serial.println("[USB] Event queue overflow. Reinsert drive to rescan.");
+                if (release_device()) s_state.store(UsbState::MountFailed);
+                xQueueReset(s_events);
+                break;
             }
+            if (event.event == msc_host_event_t::MSC_DEVICE_CONNECTED) {
+                mount_device(event.device.address);
+            } else if (event.event == msc_host_event_t::MSC_DEVICE_DISCONNECTED &&
+                       s_device && event.device.handle == s_device) {
+                Serial.println("[USB] Drive disconnected. Unsynchronized data may be lost.");
+                if (release_device()) s_state.store(UsbState::Disconnected);
+            }
+            break;
         }
     }
 }
 
-static void usb_host_lib_task(void *arg) {
+static void usb_host_lib_task(void*) {
     while (true) {
-        uint32_t event_flags;
-        usb_host_lib_handle_events(pdMS_TO_TICKS(500), &event_flags);
-        vTaskDelay(pdMS_TO_TICKS(1));
+        uint32_t flags = 0;
+        esp_err_t err = usb_host_lib_handle_events(pdMS_TO_TICKS(500), &flags);
+        if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
+            Serial.printf("[USB] Host event error: %s\n", esp_err_to_name(err));
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
     }
 }
 
 bool usb_msc_init() {
-    Serial.println("[USB] Installing USB Host library...");
-    const usb_host_config_t host_config = {
-        .skip_phy_setup = false,
-        .intr_flags = ESP_INTR_FLAG_LEVEL1
-    };
+    if (s_initialized) return true;
+    if (s_storage_lock) return false; // A partial driver startup requires reboot.
+    s_state.store(UsbState::Fault);
+    s_storage_lock = xSemaphoreCreateRecursiveMutex();
+    if (!s_storage_lock) return false;
+    s_events = xQueueCreate(8, sizeof(msc_host_event_t));
+    if (!s_events) {
+        vSemaphoreDelete(s_storage_lock);
+        s_storage_lock = nullptr;
+        return false;
+    }
+    const usb_host_config_t host_config = {false, ESP_INTR_FLAG_LEVEL1};
     esp_err_t err = usb_host_install(&host_config);
     if (err != ESP_OK) {
-        Serial.printf("[USB] USB Host install failed: %s (0x%X)\n", esp_err_to_name(err), err);
+        Serial.printf("[USB] Host install failed: %s\n", esp_err_to_name(err));
         return false;
     }
-    Serial.println("[USB] USB Host library installed.");
-
-    s_msc_event_queue = xQueueCreate(5, sizeof(msc_host_event_t));
-    if (!s_msc_event_queue) {
-        Serial.println("[USB] Failed to create MSC event queue");
-        return false;
-    }
-
-    BaseType_t ret1 = xTaskCreatePinnedToCore(
-        usb_host_lib_task, "usb_host_lib", 4096, NULL, 2, &s_usb_host_task_handle, 0
-    );
-    BaseType_t ret2 = xTaskCreatePinnedToCore(
-        msc_app_task, "msc_app_task", 4096, NULL, 3, &s_msc_app_task_handle, 0
-    );
-    if (ret1 != pdPASS || ret2 != pdPASS) {
-        Serial.println("[USB] Failed to create USB tasks");
-        return false;
-    }
-
-    Serial.println("[USB] Installing MSC Driver...");
-    msc_host_driver_config_t msc_config = {
-        .create_backround_task = true,
-        .task_priority = 5,
-        .stack_size = 4096,
-        .core_id = 0,
-        .callback = msc_event_cb,
-        .callback_arg = NULL
-    };
+    // Register the client before handling enumeration events, including a
+    // drive already connected when power is applied.
+    const msc_host_driver_config_t msc_config = {true, 5, 4096, 0, msc_event_cb, nullptr};
     err = msc_host_install(&msc_config);
     if (err != ESP_OK) {
-        Serial.printf("[USB] MSC Host install failed: %s (0x%X)\n", esp_err_to_name(err), err);
+        Serial.printf("[USB] MSC install failed: %s\n", esp_err_to_name(err));
+        const esp_err_t cleanup = usb_host_uninstall();
+        if (cleanup != ESP_OK) Serial.printf("[USB] Host cleanup failed: %s\n", esp_err_to_name(cleanup));
         return false;
     }
-
-    Serial.println("[USB] USB MSC subsystem ready. Waiting for USB storage device...");
+    if (xTaskCreate(usb_host_lib_task, "usb_host", 4096, nullptr, 2, nullptr) != pdPASS) {
+        const esp_err_t msc_cleanup = msc_host_uninstall();
+        if (msc_cleanup != ESP_OK) {
+            Serial.printf("[USB] MSC cleanup failed: %s\n", esp_err_to_name(msc_cleanup));
+        } else {
+            const esp_err_t host_cleanup = usb_host_uninstall();
+            if (host_cleanup != ESP_OK) Serial.printf("[USB] Host cleanup failed: %s\n", esp_err_to_name(host_cleanup));
+        }
+        return false;
+    }
+    s_state.store(UsbState::Waiting);
+    if (xTaskCreate(msc_app_task, "usb_mount", 4096, nullptr, 3, nullptr) != pdPASS) {
+        s_state.store(UsbState::Fault);
+        esp_err_t cleanup = msc_host_uninstall();
+        if (cleanup != ESP_OK) Serial.printf("[USB] MSC cleanup failed: %s\n", esp_err_to_name(cleanup));
+        return false;
+    }
+    s_initialized = true;
     return true;
 }
 
-bool is_usb_mounted() {
-    return s_usb_mounted;
-}
-
-// Internal helper to refresh cached stats if stale
-static void refresh_disk_cache() {
-    TickType_t now = xTaskGetTickCount();
-    if ((now - s_cache_tick) < pdMS_TO_TICKS(CACHE_REFRESH_MS) && s_cache_tick != 0) return;
-
-    FATFS *fs = NULL;
-    DWORD fre_clust = 0;
-    FRESULT res = f_getfree("0:", &fre_clust, &fs);
-    if (res != FR_OK || !fs) {
-        res = f_getfree("", &fre_clust, &fs);
-    }
-    if (res == FR_OK && fs) {
-        s_cached_total = (uint64_t)(fs->n_fatent - 2) * fs->csize * 512;
-        s_cached_free  = (uint64_t)fre_clust * fs->csize * 512;
-        s_cache_tick   = now;
+static void refresh_capacity() {
+    if (s_ntfs) return;
+    const TickType_t now = xTaskGetTickCount();
+    if (s_capacity_valid && now - s_capacity_tick < pdMS_TO_TICKS(5000)) return;
+    FATFS* fs = nullptr;
+    DWORD free_clusters = 0;
+    // This firmware registers a single FatFS volume. The pinned MSC driver
+    // allocates the first free FatFS drive number.
+    if (f_getfree("0:", &free_clusters, &fs) == FR_OK && fs && fs->n_fatent >= 2) {
+        const uint64_t cluster_bytes = static_cast<uint64_t>(fs->csize) * 512;
+        specs.format = fs->fs_type == FS_FAT12 ? "FAT12" : fs->fs_type == FS_FAT16 ? "FAT16" :
+                       fs->fs_type == FS_FAT32 ? "FAT32" : fs->fs_type == FS_EXFAT ? "exFAT" : "Unknown";
+        specs.cluster_bytes = cluster_bytes;
+        specs.start_sector = fs->volbase;
+        s_total = (fs->n_fatent - 2) * cluster_bytes;
+        s_free = free_clusters * cluster_bytes;
+        s_capacity_tick = now;
+        s_capacity_valid = true;
+    } else {
+        s_total = s_free = 0;
+        s_capacity_valid = false;
     }
 }
 
 uint64_t get_usb_total_bytes() {
-    if (!s_usb_mounted) return 0;
-    refresh_disk_cache();
-    return s_cached_total;
+    UsbStorageLock lock;
+    if (!lock || !is_usb_mounted()) return 0;
+    refresh_capacity();
+    return is_usb_mounted() ? s_total : 0;
 }
 
 uint64_t get_usb_free_bytes() {
-    if (!s_usb_mounted) return 0;
-    refresh_disk_cache();
-    return s_cached_free;
+    UsbStorageLock lock;
+    if (!lock || !is_usb_mounted()) return 0;
+    refresh_capacity();
+    return is_usb_mounted() ? s_free : 0;
 }
 
-void sync_usb_fatfs() {
-    if (!s_usb_mounted) return;
-    FATFS *fs = NULL;
-    DWORD fre_clust = 0;
-    if (f_getfree("0:", &fre_clust, &fs) == FR_OK && fs) {
-        if (fs->wflag) {
-            DRESULT dr = disk_write(fs->pdrv, fs->win, fs->winsect, 1);
-            if (dr == RES_OK) {
-                fs->wflag = 0;
-                // Invalidate cached stats after filesystem modification
-                s_cache_tick = 0;
-                Serial.printf("[USB] Physically committed FAT directory sector %lu to USB flash media.\n", (unsigned long)fs->winsect);
-            } else {
-                Serial.printf("[USB] disk_write sync failed: %d\n", dr);
-            }
-        }
-    }
-}
-
-bool sanitize_usb_path(const char* path, char* safePath, size_t maxLen) {
-    if (!path || !safePath || maxLen == 0) return false;
-    
-    if (strstr(path, "..")) {
-        Serial.printf("[SECURITY] Blocked traversal attempt: %s\n", path);
-        return false;
-    }
-
-    if (path[0] == '/') {
-        snprintf(safePath, maxLen, "%s%s", VFS_MOUNT_PATH, path);
-    } else {
-        snprintf(safePath, maxLen, "%s/%s", VFS_MOUNT_PATH, path);
-    }
-
-    size_t len = strlen(safePath);
-    if (len > strlen(VFS_MOUNT_PATH) && safePath[len - 1] == '/') {
-        safePath[len - 1] = '\0';
-    }
-
-    return true;
+void invalidate_usb_capacity() {
+    UsbStorageLock lock;
+    if (lock) s_capacity_valid = false;
 }

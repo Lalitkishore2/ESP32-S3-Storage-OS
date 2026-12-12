@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Storage Hub · USB installer</title>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body>
+<header><strong><span class="logo">▤</span> Storage Hub</strong><small>ESP32-S3 &nbsp; / &nbsp; N16R8</small></header>
+<main>
+<aside>
+<p class="eyebrow">USB INSTALLER</p>
+<h1>Set up your <br>Storage Hub.</h1>
+<p>Use desktop Chrome or Edge. Unplug external storage and connect a USB-C data cable to <b>COM</b>. Close any serial monitors.</p>
+<figure class="board">
+  <div class="photos">
+    <div>
+      <b>Front</b>
+      <img src="n16r8-front.jpg" alt="ESP32-S3 N16R8, antenna up and metal shield facing you. Native USB on the left, COM on the right.">
+      <div class="ports"><span>USB</span><span class="com">COM</span></div>
+    </div>
+    <div>
+      <b>Back</b>
+      <img src="n16r8-back.jpg" alt="Reverse side with antenna up. The printed labels read COM on the left and USB on the right.">
+      <div class="ports"><span class="com">COM</span><span>USB</span></div>
+    </div>
+  </div>
+  <figcaption>Photos of the dual USB-C N16R8 from <a href="https://www.nznelectronics.co.nz/products/esp32-s3-devkitc-n16r8-dev-board" target="_blank" rel="noopener noreferrer">NZN Electronics</a></figcaption>
+</figure>
+<dl class="connections">
+  <dt>COM</dt><dd>Flash, serial monitor and board power. The CH343P bridge handles serial data.</dd>
+  <dt>USB</dt><dd>Native USB for storage. Connect an OTG adapter after setup.</dd>
+</dl>
+<p class="hint">Check the labels on the back of your board. Port positions vary. If COM is missing from the browser, check your cable and USB serial driver.</p>
+</aside>
+<section>
+<div class="tabs"><button id="installTab" aria-pressed="true">1 &nbsp; Install</button><button id="wifiTab" aria-pressed="false">Wi-Fi</button><button id="programTab" aria-pressed="false">Programs</button></div>
+<div id="install">
+<h2>Flash firmware</h2>
+<p>For boards with 16 MB flash and 8 MB octal PSRAM. Select the USB port of the board you want to install.</p>
+<div class="build"><b>Storage Hub</b><code id="version"></code></div>
+<label>Integrated firmware (optional)<input type="file" id="integrated" accept=".bin"></label>
+<p class="hint">Leave empty for standard Storage OS. To run your Arduino project alongside storage, <a href="https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/blob/codex/storage-os-overhaul/docs/IMPORT.md" target="_blank" rel="noopener noreferrer">build a local copy</a> and select its .integrated.bin. Use only trusted projects. Keep this file for USB recovery.</p>
+<label class="check"><input type="checkbox" id="setup">Set Wi-Fi and dashboard login during installation</label>
+<div id="inline"></div>
+<label class="check"><input type="checkbox" id="consent">I have backed up my code. Flashing replaces the current program and partition layout. Settings and old data may remain.</label>
+<button class="primary" id="flash" disabled>Choose USB port &amp; install</button>
+</div>
+<div id="settings"><form id="wifi" hidden autocomplete="off">
+<h2>Join a Wi-Fi network</h2>
+<p>Use a trusted 2.4 GHz network. Settings go directly to the selected board over USB and persist after restart.</p>
+<label>Network name<input id="ssid" required maxlength="32" autocomplete="off"></label>
+<div class="secret"><label for="key">Wi-Fi password</label>
+<div><input id="key" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="key" aria-label="Show wi-fi password">Show</button></div></div>
+<div class="secret"><label for="keyAgain">Re-enter Wi-Fi password</label>
+<div><input id="keyAgain" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="keyAgain" aria-label="Show re-enter wi-fi password">Show</button></div></div>
+<p class="hint">Leave both Wi-Fi fields blank only for an open network. Protected networks require 8–63 bytes.</p>
+<label>Login ID<input id="user" required maxlength="20" placeholder="office" autocomplete="off" spellcheck="false"></label>
+<p class="hint">Choose a different ID for each board. Use lowercase letters, numbers and internal hyphens.</p>
+<label class="check"><input type="checkbox" id="directory">Make this the main board at storage.local (only one per network)</label>
+<p class="hint" id="address"></p>
+<div class="secret"><label for="admin">New dashboard password</label>
+<div><input id="admin" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="admin" aria-label="Show new dashboard password">Show</button></div></div>
+<div class="secret"><label for="adminAgain">Re-enter dashboard password</label>
+<div><input id="adminAgain" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="adminAgain" aria-label="Show re-enter dashboard password">Show</button></div></div>
+<p class="hint">Use a unique password up to 63 bytes and sign in with your ID. Leave both dashboard fields blank to turn off login. Anyone on the network who can reach the board can then browse and download files. HTTP traffic is unencrypted.</p>
+<button class="primary" id="save">Save to board &amp; restart</button>
+<button type="button" id="status">Find dashboard over USB</button>
+</form></div>
+<div id="program" hidden>
+<h2>Storage &amp; projects</h2>
+<p>Start integrated mode on the board dashboard for simultaneous project and file access. Stop the project before installing standalone firmware.</p>
+<h3>FAT file management</h3>
+<p>On a trusted network with a signed-in dashboard, enable file changes for the current FAT mount only. Finish transfers before using COM. Disconnecting the drive or restarting revokes access.</p>
+<button id="enableWrites">Enable writes</button><button id="disableWrites">Make read-only</button>
+<h3>Standalone program</h3>
+<p class="hint">If you installed an integrated image, first select that same image under Install. The installer checks slot 0 before changing slot 1 or returning to Storage OS.</p>
+<p>Safely eject and unplug storage first. Use the COM cable. Storage OS stays in slot 0. Installing a program replaces slot 1, including any previous OTA backup.</p>
+<label>Optional ESP32-S3 application (.bin)<input type="file" id="binary" accept=".bin"></label>
+<p class="hint">Leave empty for USB Inspect. Only use trusted apps. They have full access to flash, settings and connected drives.</p>
+<button class="primary" id="launch">Install and start program</button>
+<p>In USB Inspect, hold BOOT for two seconds and release to return. For other apps, use the button below to select Storage OS over USB.</p>
+<button id="restore">Return to Storage OS</button>
+</div>
+<div class="feedback" role="status"><progress id="progress" max="100" value="0" hidden></progress>
+<div id="message">Ready to connect</div><a hidden id="local" target="_blank" rel="noopener noreferrer"></a> <a hidden id="open" target="_blank" rel="noopener noreferrer">Open dashboard ↗</a></div>
+</section>
+</main>
+</body></html>

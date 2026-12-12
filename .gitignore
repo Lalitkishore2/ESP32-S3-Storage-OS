@@ -7,3 +7,7 @@
 compile_commands.json
 *.png
 compiled_apps/*.bin
+include/ota_trust.h
+
+installer/node_modules/
+installer/dist/
