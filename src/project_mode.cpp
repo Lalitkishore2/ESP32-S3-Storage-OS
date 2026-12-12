@@ -153,8 +153,10 @@ void project_init() {
     Profile saved{};
     if (!prefs.begin("hub-mode", true) || prefs.getBytesLength("profile") != sizeof(saved) ||
         prefs.getBytes("profile", &saved, sizeof(saved)) != sizeof(saved) || !valid(saved)) return;
-    if (integrated_name() ? strcmp(saved.name, integrated_name()) != 0 :
-        (strcmp(saved.name, "GPIO monitor") && !strstr(saved.name, ".hub"))) return;
+    const char* sketch = integrated_name();
+    if (sketch) {
+        if (strcmp(saved.name, sketch) != 0) return;
+    } else if (strcmp(saved.name, "GPIO monitor") && !strstr(saved.name, ".hub")) return;
     const auto reason = esp_reset_reason();
     if (reason != ESP_RST_POWERON && reason != ESP_RST_SW && reason != ESP_RST_EXT) {
         persist({});
@@ -166,9 +168,9 @@ void project_init() {
 
 bool project_start(const char* name) {
     Profile p{"GPIO monitor", 0, 1000};
-    if (integrated_name()) {
+    if (const char* sketch = integrated_name()) {
         if (name && *name) return false;
-        strlcpy(p.name, integrated_name(), sizeof(p.name));
+        strlcpy(p.name, sketch, sizeof(p.name));
     } else if (name && *name) {
         if (strlcpy(p.name, name, sizeof(p.name)) >= sizeof(p.name) || !valid(p)) return false;
         const char* ext = strrchr(name, '.');
