@@ -6,7 +6,7 @@
 class NtfsReader {
 public:
     using Sector = bool (*)(uint32_t, void*);
-    enum class Probe { FatCandidate, Unsupported, Ntfs };
+    enum class Probe { FatCandidate, Unsupported, Ntfs, Exfat };
     struct Entry {
         uint64_t reference, size;
         bool directory;
@@ -28,6 +28,20 @@ private:
         bool resident;
         uint8_t data[4096];
     };
+    struct ExFile {
+        uint32_t first;
+        uint64_t size, initialized;
+        bool contiguous, directory;
+    };
+    bool exfat_;
+    uint32_t fat_, heap_, clusters_, root_;
+    ExFile opened_;
+    uint32_t cached_cluster_, cached_index_;
+    bool exMount(uint32_t start, uint32_t sectors);
+    bool exNext(uint32_t& cluster, bool contiguous);
+    bool exWalk(const ExFile& dir, Visit visit, void* context, const char* name, size_t length, ExFile* found);
+    bool exResolve(const char* path, ExFile& file);
+    bool exRead(uint64_t offset, void* data, size_t length);
     Sector sector_;
     uint32_t base_, cluster_, recordSize_, indexSize_;
     uint64_t bytes_;

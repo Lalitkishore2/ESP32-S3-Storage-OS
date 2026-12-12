@@ -41,21 +41,27 @@ bool ntfs(const Byte* sector) { return !memcmp(sector + 3, "NTFS    ", 8); }
 
 NtfsReader::Probe NtfsReader::mount(Sector sector, uint32_t sectors) {
     sector_ = sector;
+    exfat_ = false;
+    const auto identify = [&](uint32_t start, uint32_t count) {
+        if (!sector(start, scratch_)) return Probe::Unsupported;
+        if (!memcmp(scratch_ + 3, "EXFAT   ", 8))
+            return exMount(start, count) ? Probe::Exfat : Probe::Unsupported;
+        return volume(start, count) ? Probe::Ntfs : Probe::Unsupported;
+    };
     Byte* b = scratch_;
     const auto bad = Probe::Unsupported;
     if (!sectors || !sector(0, b) || u16(b + 510) != 0xaa55) return bad;
     if (ntfs(b)) return volume(0, sectors) ? Probe::Ntfs : bad;
-    if (!memcmp(b + 3, "EXFAT   ", 8)) return bad;
+    if (!memcmp(b + 3, "EXFAT   ", 8)) return identify(0, sectors);
     if (!memcmp(b + 54, "FAT", 3) || !memcmp(b + 82, "FAT", 3)) return Probe::FatCandidate;
 
     uint64_t first = 0, count = 0;
-    bool gpt = false;
+    bool gpt = false, fat = false, has07 = false;
     for (unsigned i = 446; i < 510; i += 16) {
         if (b[i + 4] == 0xee) gpt = true;
-        if (b[i + 4] == 7 && !first) {
-            first = u32(b + i + 8);
-            count = u32(b + i + 12);
-        }
+        const auto type = b[i + 4];
+        if (type == 7) has07 = true;
+        if (type == 1 || type == 4 || type == 6 || type == 11 || type == 12 || type == 14) fat = true;
     }
     if (gpt) {
         // Only Microsoft Basic Data, never an EFI system partition.
@@ -79,15 +85,30 @@ NtfsReader::Probe NtfsReader::mount(Sector sector, uint32_t sectors) {
             if (first || memcmp(e, basic, 16)) continue;
             uint64_t start = u64(e + 32), end = u64(e + 40);
             if (start < low || end > high || end < start || !sector(start, block_)) return bad;
-            if (ntfs(block_)) {
+            if (ntfs(block_) || !memcmp(block_ + 3, "EXFAT   ", 8)) {
                 first = start;
                 count = end - start + 1;
             }
         }
         if (~running != checksum || !first) return bad;
-    } else if (!first) return Probe::FatCandidate;
+    } else {
+        // Skip unrelated type-07 partitions, including hidden recovery volumes.
+        first = 0;
+        for (unsigned i = 446; i < 510; i += 16) {
+            if (b[i+4] != 7) continue;
+            const uint32_t start = u32(b+i+8), length = u32(b+i+12);
+            if (!start || start >= sectors || !length || length > sectors-start ||
+                !sector(start, block_)) return bad;
+            if (ntfs(block_) || !memcmp(block_+3, "EXFAT   ", 8)) {
+                first = start;
+                count = length;
+                break;
+            }
+        }
+        if (!first) return fat || !has07 ? Probe::FatCandidate : bad;
+    }
     if (!count || first >= sectors || count > sectors - first) return bad;
-    return volume(first, count) ? Probe::Ntfs : bad;
+    return identify(first, count);
 }
 
 bool NtfsReader::volume(uint32_t base, uint32_t sectors) {
@@ -277,15 +298,180 @@ bool NtfsReader::resolve(const char* path) {
 }
 
 bool NtfsReader::list(const char* path, Visit visit, void* context) {
+    if (exfat_) {
+        ExFile dir{};
+        return exResolve(path, dir) && exWalk(dir, visit, context, nullptr, 0, nullptr);
+    }
     return resolve(path) && directory(visit, context);
 }
 
 bool NtfsReader::open(const char* path, uint64_t& size) {
+    if (exfat_) {
+        if (!exResolve(path, opened_) || opened_.directory) return false;
+        cached_cluster_ = opened_.first;
+        cached_index_ = 0;
+        size = opened_.size;
+        return true;
+    }
     if (!resolve(path) || (record_[22] & 2) || !attribute(0x80, value_)) return false;
     size = value_.size;
     return true;
 }
 
 bool NtfsReader::read(uint64_t offset, void* data, size_t length) {
+    if (exfat_) return exRead(offset, data, length);
     return fetch(value_, offset, data, length);
+}
+
+// Read-only exFAT, 512-byte sectors. Reuse the existing serialized reader's
+// scratch space. No filesystem writes, repair, journal replay or allocation.
+bool NtfsReader::exMount(uint32_t start, uint32_t sectors) {
+    Byte* b = scratch_;
+    if (u16(b+510) != 0xaa55 || b[108] != 9 || b[109] > 16 || b[110] != 1 ||
+        u16(b+104) != 0x100 || (u16(b+106) & 7)) return false;
+    const uint64_t volumeSize = u64(b+72);
+    const uint32_t fatLength = u32(b+84);
+    fat_ = u32(b+80);
+    heap_ = u32(b+88);
+    clusters_ = u32(b+92);
+    root_ = u32(b+96);
+    cluster_ = 512u << b[109];
+    if (!clusters_ || clusters_ > 0xfffffff5u || volumeSize > sectors ||
+        fat_ < 24 || uint64_t(fatLength)*128 < uint64_t(clusters_)+2 ||
+        uint64_t(fat_)+fatLength > heap_ || root_ < 2 || root_-2 >= clusters_ ||
+        heap_ + uint64_t(clusters_)*(cluster_/512) > volumeSize) return false;
+    uint32_t sum = 0;
+    for (unsigned sector = 0; sector < 11; ++sector) {
+        if (sector && !sector_(start+sector, b)) return false;
+        for (unsigned i = 0; i < 512; ++i) {
+            if (!sector && (i == 106 || i == 107 || i == 112)) continue;
+            sum = ((sum >> 1) | (sum << 31)) + b[i];
+        }
+    }
+    if (!sector_(start+11, b)) return false;
+    for (unsigned i = 0; i < 512; i += 4)
+        if (u32(b+i) != sum) return false;
+    bytes_ = volumeSize*512;
+    base_ = start;
+    exfat_ = true;
+    return true;
+}
+
+bool NtfsReader::exNext(uint32_t& c, bool contiguous) {
+    if (c < 2 || c-2 >= clusters_) return false;
+    if (contiguous) ++c;
+    else {
+        if (!sector_(base_+fat_+c/128, scratch_)) return false;
+        const uint32_t next = u32(scratch_ + (c%128)*4);
+        if (next == c) return false;
+        c = next;
+    }
+    return c >= 2 && c-2 < clusters_;
+}
+
+bool NtfsReader::exWalk(const ExFile& dir, Visit visit, void* context,
+                        const char* name, size_t length, ExFile* found) {
+    if (!dir.directory || dir.first < 2 || dir.first-2 >= clusters_) return false;
+    uint32_t c = dir.first;
+    unsigned remaining = 0, used = 0;
+    // Bound directory traversal even on a cyclic or corrupt chain.
+    for (unsigned n = 0; n < 4096 && uint64_t(n)*512 < dir.initialized; ++n) {
+        unsigned within = n % (cluster_/512);
+        if (n && !within && !exNext(c, dir.contiguous))
+            return !remaining && !found && c == 0xffffffffu;
+        if (!sector_(base_+heap_+(c-2)*(cluster_/512)+within, scratch_)) return false;
+        for (unsigned i = 0; i < 512; i += 32) {
+            const Byte* row = scratch_+i;
+            if (!remaining) {
+                if (!row[0]) return !found;
+                if (row[0] != 0x85) continue;
+                if (row[1] < 2 || row[1] > 18) return false;
+                used = 0;
+                remaining = 1+row[1];
+            }
+            memcpy(block_+used, row, 32);
+            used += 32;
+            if (--remaining) continue;
+            uint16_t check = 0;
+            for (unsigned j = 0; j < used; ++j)
+                if (j != 2 && j != 3) check = ((check>>1) | (check<<15)) + block_[j];
+            const Byte* stream = block_+32;
+            unsigned chars = stream[3];
+            if (check != u16(block_+2) || stream[0] != 0xc0 || !(stream[1]&1) ||
+                !chars || 64+32*((chars+14)/15) != used || (u16(block_+4)&4)) continue;
+            for (unsigned j = 0; j < chars; ++j) {
+                const Byte* chunk = block_+64+32*(j/15);
+                if (chunk[0] != 0xc1) return false;
+                memcpy(record_+2*j, chunk+2+2*(j%15), 2);
+            }
+            Entry entry{};
+            if (!decodeName(record_, chars, entry.name)) continue;
+            ExFile f{u32(stream+20),u64(stream+24),u64(stream+8),
+                     bool(stream[1]&2),bool(u16(block_+4)&16)};
+            if (f.initialized > f.size || f.size > uint64_t(clusters_)*cluster_ ||
+                (f.size && (f.first < 2 || f.first-2 >= clusters_)) ||
+                (f.contiguous && f.size && f.size > uint64_t(clusters_-(f.first-2))*cluster_) ||
+                (f.directory && (!f.size || f.size%cluster_ || f.initialized != f.size))) return false;
+            if (found) {
+                if (strlen(entry.name) != length || memcmp(name, entry.name, length)) continue;
+                *found = f;
+                return true;
+            }
+            entry.size = f.size;
+            entry.directory = f.directory;
+            if (!visit(entry, context)) return true;
+        }
+    }
+    return !found && !remaining && dir.initialized <= 4096*512;
+}
+
+bool NtfsReader::exResolve(const char* path, ExFile& file) {
+    file = {root_,bytes_,bytes_,false,true};
+    while (*path) {
+        if (*path++ != '/') return false;
+        if (!*path) break;
+        size_t length = strcspn(path, "/");
+        ExFile next{};
+        if (!exWalk(file, nullptr, nullptr, path, length, &next)) return false;
+        file = next;
+        path += length;
+    }
+    return true;
+}
+
+bool NtfsReader::exRead(uint64_t offset, void* data, size_t length) {
+    if (offset > opened_.size || length > opened_.size-offset) return false;
+    Byte* dst = static_cast<Byte*>(data);
+    while (length) {
+        if (offset >= opened_.initialized) {
+            memset(dst, 0, length);
+            return true;
+        }
+        const uint32_t index = offset/cluster_;
+        if (index < cached_index_) {
+            cached_index_ = 0;
+            cached_cluster_ = opened_.first;
+        }
+        if (opened_.contiguous) {
+            cached_cluster_ = opened_.first + index;
+            cached_index_ = index;
+        }
+        if (index-cached_index_ > 65536) return false;
+        while (cached_index_ < index) {
+            uint32_t next = cached_cluster_;
+            if (!exNext(next, false)) return false;
+            cached_cluster_ = next;
+            ++cached_index_;
+        }
+        const uint32_t lba = base_+heap_+(cached_cluster_-2)*(cluster_/512)+(offset%cluster_)/512;
+        if (!sector_(lba, scratch_)) return false;
+        size_t take = 512-offset%512;
+        if (take > length) take = length;
+        if (take > opened_.initialized-offset) take = opened_.initialized-offset;
+        memcpy(dst, scratch_+offset%512, take);
+        dst += take;
+        offset += take;
+        length -= take;
+    }
+    return true;
 }

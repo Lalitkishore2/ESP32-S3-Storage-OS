@@ -18,14 +18,21 @@ See [project development, USB profiles and recovery](docs/MODES.md).
 
 [Project history, test coverage and next priorities](docs/EVOLUTION.md)
 
+## Two drives on shared Wi-Fi
+
+Use one native USB storage port per board. COM connects to the USB-to-serial bridge for programming and power. This firmware mounts one volume per board and does not support hubs. Use **Open another board** to open the storage.local chooser in a separate tab. Choose a different board ID and sign in there. If local name resolution is unavailable, open each board's IP address directly. Each board has independent permissions, eject controls and project state.
+
+The drive panel lists MBR entries as hexadecimal type, starting sector and sector count. A small boot partition on a large stick can explain a capacity mismatch. The remaining space may belong to other partitions. Never repartition a drive without a verified backup.
+
 ## USB filesystem support
 
-Use FAT32 for saving files. The dashboard identifies the mounted FAT variant or NTFS, reports physical drive and mounted volume sizes separately, and shows current write access. Experimental NTFS support allows browsing and downloading ordinary files. The dashboard labels NTFS as read-only and disables changes. The firmware uses a sector reader without registering a writable filesystem for NTFS. It does not check Windows ACLs. Anyone with dashboard credentials can read accessible files, so use only media you intend to share.
+Use FAT32 for saving files. The dashboard identifies the mounted FAT variant, NTFS or exFAT, reports physical drive and mounted volume sizes separately, and shows current write access. Experimental NTFS and exFAT support allows browsing and downloading ordinary files. The dashboard labels both as read-only and disables changes. The firmware uses a sector reader without registering a writable filesystem for either format. It does not check Windows ACLs. Anyone with dashboard credentials can read accessible files, so use only media you intend to share.
 
 - Requires USB mass storage with 512-byte logical sectors and a capacity below 2 TiB.
-- Supports standalone NTFS, the first MBR type 07 partition if NTFS, or the first NTFS Microsoft Basic Data partition on a standard GPT with 128-byte entries. EFI partitions are skipped on GPT.
-- Use exact filenames. The reader limits record and index sizes to 4 KiB and names to 255 UTF-8 bytes. It skips system files, reparse points, sparse, compressed and encrypted files, DOS aliases and names with surrogate pairs. Complex extents and large directory trees may fail. Existing listing and transfer limits apply. NTFS free space is unknown.
-- BitLocker volumes, exFAT, ext4 and APFS are unsupported. The reader does not repair filesystems or replay journals. Safely eject media from the computer before use.
+- The reader supports standalone NTFS or exFAT, the first matching MBR type 07 partition, or the first matching Microsoft Basic Data partition on a standard GPT with 128-byte entries. EFI partitions are skipped on GPT.
+- Use exact filenames. The reader limits record and index sizes to 4 KiB and names to 255 UTF-8 bytes. It skips system files, reparse points, sparse, compressed and encrypted files, DOS aliases and names with surrogate pairs. Complex extents and large directory trees may fail. Existing listing and transfer limits apply. NTFS and exFAT free space is unknown.
+- Experimental exFAT reads require a clean version 1.0 volume with one FAT and a valid main boot checksum. The reader handles contiguous and chained data, uses exact names and limits directory scans to 2 MiB. It skips system entries and unsupported names. Install exfatprogs to include a disposable formatted image in the native tests.
+- BitLocker volumes, ext4 and APFS are unsupported. The reader does not repair filesystems or replay journals. Safely eject media from the computer before use.
 
 Run `python3 scripts/test_ntfs.py` on Linux with g++, sanitizers and ntfs-3g utilities. It builds disposable file images in a temporary directory. No hardware disk is needed.
 
@@ -45,7 +52,7 @@ Safely eject and unplug drives first. Save a copy of the installer that flashed 
 
 In USB Inspect, hold BOOT for two seconds and release, or send `r` over UART at 115200 baud. Compatible apps can call `StorageHubApp::returnToStorage()`. Otherwise use **Programs → Return to Storage OS** in the matching installer. This rewrites boot selection only. A damaged slot 0 or partition layout needs a full reinstall. Storage OS requests 240 MHz and disables Wi-Fi sleep in station mode. The dashboard reports the actual clock.
 
-Shared Wi-Fi starts with read-only file access. Signed-in operators can control projects and eject media. For backed-up FAT media only, choose **Programs → Enable writes** over COM in the installer or send `WRITE ON` at 115200 baud. Refresh the dashboard. Ejecting, changing drives, restarting or sending `WRITE OFF` revokes the permission. Guests and NTFS stay read-only. The standalone hotspot retains FAT write support. Use a trusted network because HTTP is unencrypted.
+Shared Wi-Fi starts with read-only file access. Signed-in operators can control projects and eject media. For backed-up FAT media only, choose **Programs → Enable writes** over COM in the installer or send `WRITE ON` at 115200 baud. Refresh the dashboard. Ejecting, changing drives, restarting or sending `WRITE OFF` revokes the permission. Guests, NTFS and exFAT stay read-only. The standalone hotspot retains FAT write support. Use a trusted network because HTTP is unencrypted.
 
 To build the single-file site after building both profiles with `pio run -e esp32-s3-devkitc-1 -e usb-inspect`, run `npm ci --prefix installer` and `npm run build --prefix installer`. Distribute only `installer/dist/index.html`. For a local preview run `python -m http.server 8765 --bind 127.0.0.1 --directory installer/dist`.
 

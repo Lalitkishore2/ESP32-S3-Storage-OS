@@ -255,14 +255,14 @@ esp_err_t stats(httpd_req_t* req) {
     const int length = snprintf(json, sizeof(json),
              "{\"format\":\"%s\",\"manufacturer\":\"%s\",\"model\":\"%s\",\"usbId\":\"%04x:%04x\","
              "\"deviceBytes\":%" PRIu64 ",\"sectorBytes\":%u,\"clusterBytes\":%u,\"startSector\":%u,"
-             "\"generation\":%u,\"writable\":%s,\"guest\":%s,\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
+             "\"layout\":\"%s\",\"usbIssue\":\"%s\",\"generation\":%u,\"writable\":%s,\"guest\":%s,\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
              ",\"flash\":%u,\"heap\":%u,\"largestHeap\":%u,\"psram\":%u,"
              "\"freePsram\":%u,\"largestPsram\":%u,\"pages\":%u,\"dirty\":%u,"
              "\"hits\":%u,\"misses\":%u,\"resetReason\":%d,\"uptime\":%lu,\"slot\":\"%s\",\"ota\":\"%s\"}",
              drive.format ? drive.format : "Unknown", drive.manufacturer, drive.model,
              unsigned(drive.vendor), unsigned(drive.product), drive.device_bytes,
              unsigned(drive.sector_bytes), unsigned(drive.cluster_bytes), unsigned(drive.start_sector),
-             unsigned(usb_media_generation()), lock && is_usb_mounted() && !usb_ntfs() && !public_read &&
+             drive.layout, usb_issue(), unsigned(usb_media_generation()), lock && is_usb_mounted() && !usb_ntfs() && !public_read &&
              (!station_session || project_can_write()) ? "true" : "false",
              public_read ? "true" : "false", account, (station_session ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
              getCpuFrequencyMhz(), station_session ? WiFi.getHostname() : WiFi.softAPSSID().c_str(), is_usb_mounted() ? "true" : "false", lock && usb_ntfs() ? "true" : "false", station_session ? "true" : "false", usb_mount_state(), total, free,
@@ -321,7 +321,7 @@ esp_err_t storage_failure(httpd_req_t* req, StorageStatus status) {
         case StorageStatus::Exists:
             return reject(req, "409 Conflict", "Destination already exists.");
         case StorageStatus::ReadOnly:
-            return reject(req, "403 Forbidden", "NTFS is read-only.");
+            return reject(req, "403 Forbidden", "This volume is read-only.");
         case StorageStatus::DiskFull:
             return reject(req, "507 Insufficient Storage", "USB storage is full.");
         default:

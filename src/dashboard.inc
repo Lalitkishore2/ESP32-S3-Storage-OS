@@ -49,6 +49,7 @@ dl div{border-top:1px solid var(--line);padding-top:10px}dd{margin:3px 0 0;font-
 </form>
 <main id="panel" hidden>
 <header><div class="brand">▤ &nbsp; Storage OS</div><div class="toolbar"><span id="identity"></span>
+<a id="otherDrive" href="http://storage.local/" target="_blank" rel="noopener noreferrer" hidden>Open another board ↗</a>
 <button id="logout">Sign out</button></div></header>
 <div class="row"><div><h1>USB storage</h1><p id="state" aria-live="polite">Checking storage…</p></div>
 <span id="access"></span></div>
@@ -254,6 +255,7 @@ function driveDetails(s){
     ['Free space',s.readOnly?'Unknown':capacity(s.free)],['Sector size',s.sectorBytes+' B'],
     ['Cluster size',s.clusterBytes+' B'],['Start sector',s.startSector],
     ['Dashboard access',s.writable?'Read and write':'Read only']];
+  if(s.layout)metrics.push(['Partition map · type @ start + sectors',s.layout]);
   $('driveStats').replaceChildren(...metrics.map(([key,val])=>{
     const box=document.createElement('div'),k=document.createElement('dt'),v=document.createElement('dd');
     k.textContent=key;v.textContent=val;box.append(k,v);return box;
@@ -279,15 +281,17 @@ async function status(){
   }[s.usbState]||'No USB volume mounted');
   $('panel').hidden=false;$('login').hidden=true;
   $('identity').textContent=(s.guest?'Guest':s.login)+' · '+s.ip;
+  $('otherDrive').hidden=s.guest||!station;
   $('logout').hidden=s.guest;
   $('access').textContent=writable?'File management':'Read only';
   $('files').hidden=!mounted;$('empty').hidden=mounted;
   $('emptyTitle').textContent=$('state').textContent;
   $('hint').textContent=s.usbState==='ejected'?'Safe to unplug the drive.':
+    (s.usbState==='device_not_ready'||s.usbState==='mount_failed')&&s.usbIssue?s.usbIssue:
     s.usbState==='device_not_ready'?'Check the enclosure and its power supply.':
-    s.usbState==='mount_failed'?'Check the filesystem. FAT32 and compatible NTFS volumes are supported.':
+    s.usbState==='mount_failed'?'Check the filesystem. Use FAT, or compatible read-only NTFS or exFAT.':
     s.usbState==='mounting'?'Waiting for the drive to become ready.':
-    'Connect a drive to the USB port. Keep COM connected for power.';
+    'No USB storage detected. Use native USB for data and COM for power. For hard disks, use a separately powered enclosure.';
   $('actions').hidden=$('eject').hidden=guest;
   $('mkdir').hidden=$('uploads').hidden=$('moves').hidden=$('deletes').hidden=!writable;
   $('permission').textContent=station&&!guest&&!writable&&!readOnly?'To enable FAT writes for this mount, send WRITE ON over COM at 115200 baud.':'';

@@ -24,6 +24,7 @@ class NtfsReader;
 NtfsReader* usb_ntfs();
 bool is_usb_mounted();
 const char* usb_mount_state();
+const char* usb_issue();
 bool usb_eject();
 uint32_t usb_media_generation();
 uint64_t get_usb_total_bytes();
@@ -34,6 +35,7 @@ struct StorageSpecs {
     uint64_t device_bytes;
     uint32_t sector_bytes, cluster_bytes, start_sector;
     uint16_t vendor, product;
+    char layout[160];
     char manufacturer[49], model[49];
     const char* format;
 };

@@ -28,6 +28,27 @@ static bool s_initialized;
 static NtfsReader s_reader;
 static bool s_ntfs;
 static StorageSpecs specs{};
+static std::atomic<const char*> issue{""};
+const char* usb_issue() { return issue.load(); }
+
+// Report MBR geometry only. No volume selection or partition changes.
+static void describe_layout(const uint8_t* b, uint32_t sectors) {
+    if (b[510] != 0x55 || b[511] != 0xaa || !memcmp(b+3,"EXFAT   ",8) ||
+        !memcmp(b+3,"NTFS    ",8) || !memcmp(b+54,"FAT",3) || !memcmp(b+82,"FAT",3)) return;
+    for (unsigned i = 446; i < 510; i += 16) {
+        if (b[i+4] == 0xee) {
+            strcpy(specs.layout, "GPT");
+            return;
+        }
+        uint32_t start, count;
+        memcpy(&start, b+i+8, 4);
+        memcpy(&count, b+i+12, 4);
+        if (!count || start >= sectors || count > sectors-start) continue;
+        const size_t len = strlen(specs.layout);
+        snprintf(specs.layout+len, sizeof(specs.layout)-len, "%s%02X @ %lu + %lu",
+                 len ? ", " : "MBR ", unsigned(b[i+4]), (unsigned long)start, (unsigned long)count);
+    }
+}
 StorageSpecs usb_specs() { return is_usb_mounted() ? specs : StorageSpecs{}; }
 
 // Treat USB descriptors as untrusted. Keep dashboard JSON and the UART ASCII-safe.
@@ -136,12 +157,13 @@ extern "C" esp_err_t __wrap_scsi_cmd_sense(msc_host_device_handle_t dev, scsi_se
 static void mount_device(uint8_t address) {
     if (s_device || s_teardown_failed) return;
     Serial.println("[USB] MSC device detected.");
+    issue.store("");
     s_state.store(UsbState::Mounting);
     esp_err_t err;
     for (unsigned attempt = 0; ; ++attempt) {
         s_not_ready.store(false);
         err = msc_host_install_device(address, &s_device);
-        if (err == ESP_OK || !s_not_ready.load() || attempt == 2 ||
+        if (err == ESP_OK || !s_not_ready.load() || attempt == 5 ||
             uxQueueMessagesWaiting(s_events)) break;
         Serial.println("[USB] Waiting for disk spin-up.");
         vTaskDelay(pdMS_TO_TICKS(1000));
@@ -150,12 +172,16 @@ static void mount_device(uint8_t address) {
     if (err != ESP_OK) {
         Serial.printf("[USB] Enumeration failed: %s\n", esp_err_to_name(err));
         s_device = nullptr;
+        issue.store(s_not_ready.load() ? "USB adapter detected. Check disk spin-up and enclosure power." :
+                    "USB device detected but initialization failed. Check power and the data cable.");
         s_state.store(s_not_ready.load() ? UsbState::NotReady : UsbState::MountFailed);
         return;
     }
     msc_host_device_info_t info{};
     err = msc_host_get_device_info(s_device, &info);
     if (err != ESP_OK || info.sector_size != 512) {
+        issue.store(err == ESP_OK ? "This drive requires a different sector size. Only 512-byte sectors are supported." :
+                    "The USB adapter did not report disk geometry.");
         Serial.println("[USB] Cannot identify drive or unsupported logical sector size.");
         if (release_device()) s_state.store(UsbState::MountFailed);
         return;
@@ -171,23 +197,28 @@ static void mount_device(uint8_t address) {
     descriptor(specs.manufacturer, info.iManufacturer);
     descriptor(specs.model, info.iProduct);
     const auto probe = s_reader.mount([](uint32_t sector, void* data) {
-        return msc_host_read_sector(s_device, sector, data, 512) == ESP_OK;
+        if (msc_host_read_sector(s_device, sector, data, 512) != ESP_OK) return false;
+        if (!sector) describe_layout(static_cast<const uint8_t*>(data), specs.device_bytes / 512);
+        return true;
     }, sectors);
-    if (probe == NtfsReader::Probe::Ntfs) {
+    if (probe == NtfsReader::Probe::Ntfs || probe == NtfsReader::Probe::Exfat) {
         s_ntfs = true;
         s_total = s_reader.capacity();
-        specs.format = "NTFS";
+        specs.format = probe == NtfsReader::Probe::Exfat ? "exFAT" : "NTFS";
         specs.cluster_bytes = s_reader.cluster_bytes();
         specs.start_sector = s_reader.start_sector();
     } else if (probe == NtfsReader::Probe::FatCandidate) {
         const esp_vfs_fat_mount_config_t config = {false, MAX_OPEN_FILES, 0};
         err = msc_host_vfs_register(s_device, VFS_MOUNT_PATH, &config, &s_vfs);
         if (err != ESP_OK) {
+            issue.store("No compatible FAT volume mounted. Check the partition layout on a computer.");
             Serial.printf("[USB] FAT mount failed: %s\n", esp_err_to_name(err));
             if (release_device()) s_state.store(UsbState::MountFailed);
             return;
         }
     } else {
+        issue.store(sectors ? "Unsupported or unreadable volume. Check the filesystem and eject cleanly on a computer." :
+                    "Drive capacity exceeds this USB driver's addressing limit.");
         Serial.println("[USB] Unsupported or unreadable partition or filesystem.");
         if (release_device()) s_state.store(UsbState::MountFailed);
         return;
@@ -196,7 +227,7 @@ static void mount_device(uint8_t address) {
     s_generation.fetch_add(1);
     s_state.store(UsbState::Mounted);
     s_mounted_device.store(s_device);
-    Serial.println(s_ntfs ? "[USB] NTFS mounted read-only." : "[USB] FAT volume mounted.");
+    Serial.println(s_ntfs ? "[USB] Volume mounted read-only." : "[USB] FAT volume mounted.");
 }
 
 static void msc_app_task(void*) {
