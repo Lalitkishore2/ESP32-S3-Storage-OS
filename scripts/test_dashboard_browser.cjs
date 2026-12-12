@@ -89,6 +89,9 @@ async function board(t, width = 1280, guest = false) {
         return reply(200);
       case 'GET /api/list':
         if (stats.failListing) return reply(503, 'Listing unavailable');
+        if (stats.folder && !name) return route.fulfill({json: {
+          items: [{name: 'Photos', directory: true, size: 0}]
+        }});
         return route.fulfill({json: {items: Array.from(files, ([name, data]) => ({name, directory: false, size: data.length}))}});
       case 'POST /api/access':
         if (!['on', 'off'].includes(action)) return reject('Unexpected access action');
@@ -148,6 +151,27 @@ test('V1 theme and file layout switch locally without losing selection', async t
   await page.click('#layout');
   await page.click('#theme');
   await page.waitForSelector('html:not(.light) #files:not(.tiles)');
+});
+
+test('locking the same drive preserves the folder, replacing it resets the path', async t => {
+  const {page, stats} = await board(t, 390);
+  await signIn(page);
+  stats.folder = true;
+  await page.click('#refresh');
+  await page.getByRole('button', {name: 'Photos', exact: true}).click();
+  await page.waitForSelector('#rows a');
+  page.on('dialog', d => d.accept());
+  for (const writable of [true, false]) {
+    await page.click('#writeMode');
+    await page.waitForSelector('#refresh:enabled');
+    assert.equal(stats.writable, writable);
+    assert.equal(await page.innerText('#path'), '/Photos');
+    assert(await page.locator('#rows a').first().isVisible());
+  }
+  stats.generation++;
+  await page.click('#refresh');
+  await page.getByRole('button', {name: 'Photos', exact: true}).waitFor();
+  assert.equal(await page.innerText('#path'), '/');
 });
 
 test('sign-in rejects invalid credentials, masks the password and signs out', async t => {

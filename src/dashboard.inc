@@ -223,9 +223,9 @@ $('jump').onclick=e=>{
   target.scrollIntoView();
 };
 let polling=null, nextStatus=0, lastMode='', lastDrive='';
-function clearListing(){
-  current='/'; listed=false;
-  $('path').textContent='/';$('file').value='';$('filter').value='';
+function clearListing(folder='/'){
+  current=folder; listed=false;
+  $('path').textContent=folder;$('file').value='';$('filter').value='';
   $('all').checked=false;$('rows').replaceChildren();$('noResults').hidden=true;
 }
 let current='/', mounted=false, readOnly=false, station=false, busy=false, listed=false, otaState='disabled';
@@ -438,8 +438,11 @@ async function status(signal,refresh=false){
   if(signal?.aborted)return;
   guest=!!s.guest;
   $('projects').hidden=$('jumpProject').hidden=guest;
-  const transition=mounted!==s.mounted||readOnly!==s.readOnly||generation!==s.generation||writable!==s.writable;
-  if(transition){clearListing();$('notice').textContent='';controls();}
+  const changedMedia=mounted!==s.mounted||generation!==s.generation;
+  if(changedMedia||readOnly!==s.readOnly||writable!==s.writable){
+    clearListing(changedMedia?'/':current);
+    $('notice').textContent='';controls();
+  }
   generation=s.generation;writable=s.writable;
   readOnly=s.readOnly; station=s.station;
   mounted=s.mounted; otaState=s.ota; $('firmware').hidden=station||otaState==='disabled';
