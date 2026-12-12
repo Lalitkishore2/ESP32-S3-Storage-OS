@@ -66,10 +66,10 @@ aside svg{max-width:100%}
 <aside>
 <p class="eyebrow">USB INSTALLER</p>
 <h1>Set up your <br>Storage Hub.</h1>
-<p>Use desktop Chrome or Edge. Connect the port marked <b>UART</b> with a USB data cable. Unplug external storage and close any serial monitors.</p>
+<p>Use desktop Chrome or Edge. Connect a USB-C data cable to <b>COM</b> or <b>UART</b>. Leave the native USB-C port empty. Unplug external storage and close any serial monitors.</p>
 <svg viewBox="0 0 480 266" role="img" aria-labelledby="board-title board-desc" xmlns="http://www.w3.org/2000/svg">
-<title id="board-title">ESP32-S3-DevKitC-1 v1.1, component side</title>
-<desc id="board-desc">With the antenna to the left, the upper right connector is native USB. Plug the cable into the lower right UART connector, beside BOOT.</desc>
+<title id="board-title">Dual USB-C ESP32-S3 N16R8, component side</title>
+<desc id="board-desc">With the antenna to the left, the upper right connector is native USB-C. Plug the cable into the lower right COM USB-C connector, beside BOOT.</desc>
 <defs>
   <linearGradient id="metal" x2="0.25" y2="1">
     <stop stop-color="#737d83"/><stop offset=".33" stop-color="#e2e7e7"/><stop offset=".85" stop-color="#97a3a7"/><stop offset="1" stop-color="#59646c"/>
@@ -79,10 +79,12 @@ aside svg{max-width:100%}
   </pattern>
   <pattern id="contacts" width="6" height="6" patternUnits="userSpaceOnUse"><path fill="#daba76" d="M1 0h4v6H1z"/></pattern>
   <g id="port">
-    <path d="M-9 -12h10v24H-9z" fill="url(#contacts)"/>
-    <path d="M0 -19h34v38H0z" fill="url(#metal)" stroke="#e4ecec"/>
-    <path d="M32 -17h5v34h-5zM3 -10h7v5H3zm0 15h7v5H3z" fill="#303a42"/>
-    <path d="M12 -21h22M12 21h22" stroke="#c5cdd0" stroke-width="4"/>
+    <path d="M-8 -14h10v28H-8z" fill="url(#contacts)"/>
+    <rect x="-1" y="-23" width="38" height="46" rx="6" fill="url(#metal)" stroke="#eff8fc"/>
+    <path d="M1 -17h8v6H1zm0 28h8v6H1z" fill="#48535d"/>
+    <rect x="27" y="-23" width="17" height="46" rx="8.5" fill="#313940" stroke="#dce7eb" stroke-width="3"/>
+    <rect x="34" y="-14" width="3" height="28" rx="1.5" fill="#c1c8c9"/>
+    <path d="M15 -22v44" stroke="#849399"/>
   </g>
   <g id="switch">
     <rect width="19" height="23" x="-9.5" y="-11.5" rx="3" fill="url(#metal)"/>
@@ -100,23 +102,24 @@ aside svg{max-width:100%}
 <g fill="#394448"><text x="101" y="115" font-size="16">ESP32-S3</text><text x="101" y="132" font-size="13">WROOM-1</text><text x="101" y="155" font-size="11">N16R8</text></g>
 <g fill="#d2d9da" font-size="10">
 <text transform="translate(307 98) rotate(-90)">RESET</text><text transform="translate(307 154) rotate(-90)">BOOT</text>
-<text transform="translate(349 90) rotate(-90)">USB</text><text transform="translate(349 162) rotate(-90)">UART</text></g>
+<text transform="translate(349 90) rotate(-90)">USB</text><text transform="translate(349 162) rotate(-90)">COM</text></g>
 <path d="M178 101h29v53h-29z" fill="url(#metal)"/><path d="M174 116h37v21h-37zM269 110h27v30h-27zM330 113h5v26h-5z" fill="#10161e" stroke="#596265"/>
 <path d="M264 110h5v30h-5zM296 110h4v30h-4z" fill="url(#contacts)"/>
+<text x="282" y="155" fill="#e2e7e7" font-size="10">CH343</text>
 <use href="#switch" x="320" y="98"/><use href="#switch" x="320" y="154"/>
 <use href="#cap" x="161" y="122"/><use href="#cap" x="215" y="93"/><use href="#cap" x="215" y="113"/><use href="#cap" x="215" y="133"/><use href="#cap" x="248" y="92"/><use href="#cap" x="248" y="111"/><use href="#cap" x="248" y="130"/><use href="#cap" x="308" y="121"/><use href="#cap" x="318" y="121"/>
 <rect x="225" y="145" width="18" height="18" fill="#e7ebdf"/><circle cx="234" cy="154" r="6" fill="#a9c6b7"/>
 <rect x="186" y="86" width="13" height="7" fill="#ff7559"/>
 <use href="#port" x="360" y="90"/><use href="#port" x="360" y="162"/>
-<rect x="354" y="135" width="49" height="54" rx="6" fill="none" stroke="#69f5ba" stroke-width="3"/>
-<path d="M396 162h84" stroke="#69f5ba" stroke-width="11"/><rect x="399" y="148" width="39" height="28" rx="4" fill="#69f5ba"/>
+<rect x="354" y="135" width="54" height="54" rx="6" fill="none" stroke="#69f5ba" stroke-width="3"/>
+<path d="M408 162h72" stroke="#69f5ba" stroke-width="11"/><rect x="407" y="148" width="34" height="28" rx="4" fill="#69f5ba"/>
 <path d="M379 63V37H240" fill="none" stroke="#bdd2cf" stroke-width="2"/>
-<text x="310" y="26" fill="#d0e6e2" font-size="16">USB · leave empty</text>
+<text x="310" y="26" fill="#d0e6e2" font-size="16">USB-C · storage</text>
 <path d="M379 193v27H205" fill="none" stroke="#69f5ba" stroke-width="2"/>
-<text x="301" y="245" fill="#69f5ba" font-size="19">UART · connect here</text>
+<text x="301" y="245" fill="#69f5ba" font-size="19">COM · flash + power</text>
 </g></svg>
 
-<p class="hint"><a href="https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html" target="_blank" rel="noopener noreferrer">ESP32-S3-DevKitC-1 v1.1</a> shown. Port positions vary. Follow your board’s UART label.</p>
+<p class="hint">Use COM / UART for programming and board power. After setup, connect storage to USB through an OTG adapter. Port positions vary, so follow the labels.</p>
 <p class="hint">If no port appears, try a different cable. Some USB bridges need an operating-system driver.</p>
 </aside>
 <section>
