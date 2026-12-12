@@ -2,6 +2,16 @@
 
 Firmware for an ESP32-S3 N16R8 with one USB mass-storage drive. It provides an authenticated hotspot dashboard, binary file streaming, staged uploads, logical USB eject, PSRAM-backed pages, and optional signed OTA. A separate UART example demonstrates the storage SDK.
 
+## Choose a mode
+
+| Mode | How to start | Access while running |
+| --- | --- | --- |
+| Storage | Normal boot or **Stop project** | File manager and cache. The project task sleeps. |
+| Integrated | **Start integrated** or run a USB profile | Files stay online on port 80. Project telemetry runs on port 8080. |
+| Standalone | Install a trusted slot 1 application over COM. Later use **Start standalone** with storage unplugged. | The application controls the board. Return through the application or COM. |
+
+See [project development, USB profiles and recovery](docs/MODES.md).
+
 [Project history, test coverage and next priorities](docs/EVOLUTION.md)
 
 ## USB filesystem support
@@ -31,7 +41,7 @@ Safely eject and unplug drives first. Save a copy of the installer that flashed 
 
 In USB Inspect, hold BOOT for two seconds and release, or send `r` over UART at 115200 baud. Compatible apps can call `StorageHubApp::returnToStorage()`. Otherwise use **Programs → Return to Storage OS** in the matching installer. This rewrites boot selection only. A damaged slot 0 or partition layout needs a full reinstall. Storage OS requests 240 MHz and disables Wi-Fi sleep in station mode. The dashboard reports the actual clock.
 
-The shared Wi-Fi dashboard provides read-only HTTP access. The dashboard shell is public. Device information, folder listings and downloads require a session unless guest access is enabled. Only session creation and sign-out accept POST on shared Wi-Fi. Login, session cookies and file transfers use unencrypted HTTP. Keep the device on a trusted network. The standalone hotspot setup below retains write support for FAT media.
+Shared Wi-Fi starts with read-only file access. Signed-in operators can control projects and eject media. For backed-up FAT media only, choose **Programs → Enable writes** over COM in the installer or send `WRITE ON` at 115200 baud. Refresh the dashboard. Ejecting, changing drives, restarting or sending `WRITE OFF` revokes the permission. Guests and NTFS stay read-only. The standalone hotspot retains FAT write support. Use a trusted network because HTTP is unencrypted.
 
 To build the single-file site after building both profiles with `pio run -e esp32-s3-devkitc-1 -e usb-inspect`, run `npm ci --prefix installer` and `npm run build --prefix installer`. Distribute only `installer/dist/index.html`. For a local preview run `python -m http.server 8765 --bind 127.0.0.1 --directory installer/dist`.
 

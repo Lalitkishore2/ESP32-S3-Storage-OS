@@ -6,7 +6,7 @@
 | \`7899795\` through \`917210e\` | App loading, faster page lookups and network discovery were explored. The WebAssembly task slept in a loop. Loading bytes did not execute a module. A shared fixed IP also conflicts on multi-board networks. |
 | \`73018e4\` through \`1ad8e3b\` | The N16R8 rebuild added a fixed partition layout, authenticated services, synchronized storage, staged writes and tested recovery. See [engineering audit](AUDIT.md) for the historical baseline. |
 | \`bbe8f74\` through \`fdfb5f9\` | USB browser installation, per-board Wi-Fi and IDs, read-only NTFS, the local chooser and verified second-slot boot selection were added. |
-| In-page sign-in | The chooser passes only the ID in a URL fragment. The target board issues its own session. Shared Wi-Fi stays read-only. Files appear first and diagnostics are available under Board details. |
+| In-page sign-in | The chooser passes only the ID in a URL fragment. The target board issues its own session. Shared Wi-Fi defaults to read-only. Files appear first and diagnostics are available under Board details. |
 
 ## Verification
 
@@ -14,7 +14,9 @@ On the two N16R8 boards, Edge followed the chooser to both origins, rejected an 
 
 Run \`python scripts/check_dashboard.py\` for script syntax, API coverage and routing tests. Use disposable images for native storage and NTFS tests. Reserve [hardware write tests](HARDWARE_TESTS.md) for backed-up FAT32 test media.
 
-## Next priorities
+## Priorities recorded before the three-mode release
+
+See [current implementation and limitations](MODES.md).
 
 1. Add a trusted HTTPS deployment option and certificate enrollment before broadening network access. Never expose this HTTP server to the public internet.
 2. Test interrupted uploads, physical removal and power loss on expendable media. Verify contents on another computer before enabling any additional write access.

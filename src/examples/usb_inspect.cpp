@@ -1,5 +1,6 @@
 #include "storage_hub_app.h"
 #include <Arduino.h>
+#include <esp_ota_ops.h>
 
 // Place a small /inspect.bin on a backed-up FAT USB volume before inserting it.
 void setup() {
@@ -7,6 +8,13 @@ void setup() {
     pinMode(0, INPUT_PULLUP);
     Serial.println("[APP] USB Inspect running. Release BOOT after holding for two seconds to return.");
     if (!StorageHubApp::begin()) Serial.println("USB host or page cache init failed.");
+    else {
+        const auto* running = esp_ota_get_running_partition();
+        esp_ota_img_states_t state{};
+        if (running && running->address == 0x410000 &&
+            esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY)
+            esp_ota_mark_app_valid_cancel_rollback();
+    }
 }
 
 void loop() {

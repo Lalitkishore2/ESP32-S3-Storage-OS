@@ -13,6 +13,7 @@
 #include "storage_hub_app.h"
 #include "usb_msc.h"
 #include "web_server.h"
+#include "project_mode.h"
 
 namespace {
 struct Credentials {
@@ -149,39 +150,6 @@ bool save_station(char* ssid, bool public_read, bool named) {
     return saved;
 }
 
-// Physical UART only. Check the selected app against the image trailer that
-// the installer verified. A digest checks integrity, not publisher identity.
-void launch_program(const char* expected) {
-    const auto* running = esp_ota_get_running_partition();
-    const auto* target = esp_partition_find_first(ESP_PARTITION_TYPE_APP,
-        ESP_PARTITION_SUBTYPE_APP_OTA_1, "app1");
-    uint8_t digest[32];
-    if (!running || running->address != 0x10000 || !target || target->address != 0x410000 ||
-        target->size != 0x400000 || strlen(expected) != 64 ||
-        esp_partition_get_sha256(target, digest) != ESP_OK) {
-        Serial.println("[APP] Invalid slot or image.");
-        return;
-    }
-    char hex[65];
-    for (unsigned i = 0; i < sizeof(digest); ++i) snprintf(hex + 2*i, 3, "%02x", digest[i]);
-    if (strcmp(hex, expected)) {
-        Serial.println("[APP] Image digest mismatch.");
-        return;
-    }
-    UsbStorageLock lock;
-    if (!lock || (is_usb_mounted() && !usb_eject())) {
-        Serial.println("[APP] Storage busy. Eject and retry.");
-        return;
-    }
-    if (esp_ota_set_boot_partition(target) != ESP_OK) {
-        Serial.println("[APP] Boot selection failed.");
-        return;
-    }
-    Serial.println("[APP] Starting app1.");
-    Serial.flush();
-    ESP.restart();
-}
-
 void poll_provisioning() {
     static char line[208];
     static size_t length;
@@ -203,7 +171,17 @@ void poll_provisioning() {
             report_identity();
             if (!station_mode || !web_started || !WiFi.isConnected()) Serial.printf("[NET] %s %s\n", hostname, station_mode ? "connecting" : "setup");
         } else if (complete && !strncmp(line, "RUN\t", 4)) {
-            launch_program(line + 4);
+            if (standalone_select(line + 4)) {
+                Serial.println("[APP] Starting app1.");
+                Serial.flush();
+                ESP.restart();
+            } else Serial.println("[APP] Refused. Stop the project and check the image.");
+        } else if (complete && !strcmp(line, "STORAGE")) {
+            Serial.println(project_stop() ? "[APP] Storage requested." : "[APP] Busy.");
+        } else if (complete && (!strcmp(line, "WRITE ON") || !strcmp(line, "WRITE OFF"))) {
+            bool enable = !strcmp(line, "WRITE ON");
+            if (!project_enable_write(enable)) Serial.println("[APP] Mount FAT media first.");
+            else Serial.println(enable ? "[APP] Writes enabled for this mount." : "[APP] Writes disabled.");
         } else if (complete && (named || !strncmp(line, "STA\t", 4) || !strncmp(line, "PUBLIC\t", 7))) {
             const bool public_read = line[0] == 'P' || line[0] == 'G';
             char* separator_tab = strchr(line, '\t');
@@ -256,6 +234,7 @@ void setup() {
     const bool storage_ready = StorageHubApp::begin();
     if (!storage_ready) Serial.println("[SYS] USB host or page cache initialization failed.");
 
+    if (storage_ready) project_init();
     uint8_t mac[6]{};
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(hostname, sizeof(hostname), "hub-%02x%02x%02x%02x%02x%02x",

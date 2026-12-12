@@ -178,7 +178,7 @@ function settings() {
   return [fields[2] ? 'USER' : 'GUEST',user,Number($('directory').checked),...fields].join('\t')+'\n';
 }
 
-async function configure(save, digest) {
+async function configure(save, digest, permission) {
   const noLogin = save && !$('admin').value;
   const command = save ? encoder.encode(settings()) : undefined;
   const port = selected || await navigator.serial.requestPort();
@@ -196,8 +196,10 @@ async function configure(save, digest) {
     timeout = setTimeout(() => reader.cancel().catch(()=>{}), 50000);
     // USB bridges can leave a board in the ROM loader after installation.
     // Pulse EN with BOOT released, then wait for a complete firmware response.
-    await port.setSignals({dataTerminalReady:false, requestToSend:true});
-    await pause(120);
+    if (!permission) {
+      await port.setSignals({dataTerminalReady:false, requestToSend:true});
+      await pause(120);
+    }
     await port.setSignals({dataTerminalReady:false, requestToSend:false});
     const request = () => writer.write(encoder.encode('\nSTATUS\n')).catch(()=>{});
     await pause(1200);
@@ -218,19 +220,36 @@ async function configure(save, digest) {
         }
         if (line.includes('Invalid settings') || line.includes('USB busy')) throw Error('Board could not save settings.');
         if (line.includes('[NET] Settings saved.')) saved = true;
+        if (permission && sent && line.startsWith('[APP]')) {
+          if (line.includes('Writes enabled') && permission === 'ON') message('Writes enabled for this FAT mount. Refresh the dashboard.');
+          else if (line.includes('Writes disabled') && permission === 'OFF') message('Shared Wi-Fi writes disabled.');
+          else throw Error('Access unchanged. Check the FAT drive and firmware.');
+          return;
+        }
         if (digest && sent && line.startsWith('[APP]')) {
           if (!line.includes('Starting app1.')) throw Error('Program launch refused by Storage OS.');
           message('Program verified and selected. Restarting into slot 1.');
           return;
         }
         const match = line.trim().match(/^\[HUB2\] hub-([a-f0-9]{12}) ([a-z0-9-]{1,31}) (offline|\d{1,3}(?:\.\d{1,3}){3}) ([a-z0-9-]{1,20})$/);
-        if (!save && !digest && /^\[NET\] hub-[a-f0-9]{12} setup$/.test(line.trim())) {
+        if (!save && !digest && !permission && /^\[NET\] hub-[a-f0-9]{12} setup$/.test(line.trim())) {
           message('Storage OS is ready for Wi-Fi setup.');
           return;
         }
         if (!match) continue;
         const [, mac, host, ip, user] = match;
         if (installedMac && mac !== installedMac) throw Error('The attached board changed. Select it again.');
+        if (permission) {
+          if (sent) continue;
+          if (ip === 'offline') throw Error('Connect the board to Wi-Fi first.');
+          if (!confirm('Set Wi-Fi writes '+permission+' for '+user+' on hub-'+mac+'? Only use backed-up FAT media on a trusted network.')) {
+            message('No access changes requested.');
+            return;
+          }
+          sent = true;
+          await writer.write(encoder.encode('WRITE '+permission+'\n'));
+          continue;
+        }
         if (digest) {
           if (!sent) await writer.write(encoder.encode('RUN\t'+digest+'\n'));
           sent = true;
@@ -273,3 +292,6 @@ $('flash').onclick = () => action(install);
 for (const mode of ['launch','restore']) $(mode).onclick = () => action(() => install(mode));
 $('wifi').onsubmit = event => {event.preventDefault(); if (!$('save').hidden) action(() => configure(true));};
 $('status').onclick = () => action(() => configure(false));
+
+$('enableWrites').onclick = () => action(() => configure(false, undefined, 'ON'));
+$('disableWrites').onclick = () => action(() => configure(false, undefined, 'OFF'));

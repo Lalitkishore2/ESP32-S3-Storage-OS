@@ -28,7 +28,7 @@ jobs:
         run: |
           python scripts/check_credentials.py
           python scripts/check_dashboard.py
-          cppcheck --platform=unix32 --enable=warning,performance,portability --std=c++17 --error-exitcode=1 -I include src/main.cpp src/mm_io.cpp src/mm_manager.cpp src/mm_page_table.cpp src/ota_update.cpp src/storage_hub_app.cpp src/storage_path.cpp src/storage_service.cpp src/usb_msc.cpp src/ntfs_reader.cpp src/web_server.cpp src/examples/usb_inspect.cpp
+          cppcheck --platform=unix32 --enable=warning,performance,portability --std=c++17 --error-exitcode=1 -I include src/main.cpp src/project_mode.cpp src/mm_io.cpp src/mm_manager.cpp src/mm_page_table.cpp src/ota_update.cpp src/storage_hub_app.cpp src/storage_path.cpp src/storage_service.cpp src/usb_msc.cpp src/ntfs_reader.cpp src/web_server.cpp src/examples/usb_inspect.cpp
       - name: Run native tests with sanitizers
         run: python scripts/test_native.py
       - name: Test NTFS reads on disposable images

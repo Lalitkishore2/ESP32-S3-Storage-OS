@@ -68,7 +68,12 @@
 <button type="button" id="status">Find dashboard over USB</button>
 </form></div>
 <div id="program" hidden>
-<h2>Switch programs</h2>
+<h2>Storage &amp; projects</h2>
+<p>Start integrated mode on the board dashboard for simultaneous project and file access. Stop the project before installing standalone firmware.</p>
+<h3>FAT file management</h3>
+<p>On a trusted network with a signed-in dashboard, enable file changes for the current FAT mount only. Finish transfers before using COM. Disconnecting the drive or restarting revokes access.</p>
+<button id="enableWrites">Enable writes</button><button id="disableWrites">Make read-only</button>
+<h3>Standalone program</h3>
 <p>Safely eject and unplug storage first. Use the COM cable. Storage OS stays in slot 0. Installing a program replaces slot 1, including any previous OTA backup.</p>
 <label>Optional ESP32-S3 application (.bin)<input type="file" id="binary" accept=".bin"></label>
 <p class="hint">Leave empty for USB Inspect. Only use trusted apps. They have full access to flash, settings and connected drives.</p>

@@ -21,6 +21,11 @@ with tempfile.TemporaryDirectory(prefix="storage-os-dashboard-") as temp:
     js = Path(temp) / "dashboard.js"
     js.write_text(script, encoding="utf-8")
     subprocess.run(["node", "--check", str(js)], check=True)
+    viewer = re.search(r'R"VIEW\(.*?<script>(.*?)</script>', firmware, re.DOTALL)
+    if not viewer:
+        raise SystemExit("Missing live project viewer")
+    js.write_text(viewer.group(1), encoding="utf-8")
+    subprocess.run(["node", "--check", str(js)], check=True)
     js.write_text("""
 const assert = require('node:assert/strict');
 const field = {}, form = {};

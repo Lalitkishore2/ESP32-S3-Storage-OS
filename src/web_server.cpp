@@ -25,6 +25,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "dashboard.inc"
+#include "project_mode.h"
+#include <mutex>
 
 namespace {
 constexpr size_t max_upload = 64 * 1024 * 1024;
@@ -38,6 +40,8 @@ bool public_read;
 uint32_t last_failed_auth;
 unsigned failed_auth;
 httpd_handle_t server;
+httpd_handle_t project_server;
+std::mutex session_guard;
 
 esp_err_t reply(httpd_req_t* req, const char* status, const char* body,
                 const char* type = "text/plain; charset=utf-8") {
@@ -82,8 +86,13 @@ bool allowed_host(httpd_req_t* req) {
     char host[40];
     char local[40];
     if (station_session) snprintf(local, sizeof(local), "%s.local", WiFi.getHostname());
-    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
-        (station_session ? (strcasecmp(host, local) && WiFi.localIP().toString() != host)
+    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) return false;
+    if (req->handle == project_server) {
+        char* port = strchr(host, ':');
+        if (!port || strcmp(port, ":8080")) return false;
+        *port = 0;
+    }
+    if ((station_session ? (strcasecmp(host, local) && WiFi.localIP().toString() != host)
                          : strcmp(host, expected_host) != 0)) {
         reject(req, "403 Forbidden", "Open the device IP directly.");
         return false;
@@ -115,7 +124,15 @@ bool valid_request(httpd_req_t* req) {
 
 bool authorized(httpd_req_t* req, bool login = false) {
     if (!valid_request(req)) return false;
-    if (!login && ((public_read && req->method == HTTP_GET) || current_session(req))) return true;
+    if (public_read) {
+        if (!login && req->method == HTTP_GET) return true;
+        reject(req, "403 Forbidden", "Sign-in required.");
+        return false;
+    }
+    if (!login) {
+        std::lock_guard<std::mutex> lock(session_guard);
+        if (current_session(req)) return true;
+    }
     if (!httpd_req_get_hdr_value_len(req, "Authorization")) {
         reject(req, "401 Unauthorized", "Please sign in.");
         return false;
@@ -150,6 +167,7 @@ bool authorized(httpd_req_t* req, bool login = false) {
 esp_err_t sign_in(httpd_req_t* req) {
     if (public_read) return reject(req, "403 Forbidden", "Guest access is enabled.");
     if (!authorized(req, true)) return ESP_FAIL;
+    std::lock_guard<std::mutex> lock(session_guard);
     Session* slot = current_session(req);
     if (!slot) {
         slot = sessions;
@@ -169,6 +187,7 @@ esp_err_t sign_in(httpd_req_t* req) {
 
 esp_err_t sign_out(httpd_req_t* req) {
     if (!valid_request(req)) return ESP_FAIL;
+    std::lock_guard<std::mutex> lock(session_guard);
     if (auto* slot = current_session(req)) *slot = {};
     httpd_resp_set_hdr(req, "Set-Cookie", "hub_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict");
     return reply(req, "200 OK", "Signed out.");
@@ -231,12 +250,14 @@ esp_err_t stats(httpd_req_t* req) {
     const esp_partition_t* running = esp_ota_get_running_partition();
     const uint64_t total = lock ? get_usb_total_bytes() : 0;
     const uint64_t free = lock ? get_usb_free_bytes() : 0;
-    char json[800];
+    char json[1024];
     snprintf(json, sizeof(json),
-             "{\"guest\":%s,\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
+             "{\"generation\":%u,\"writable\":%s,\"guest\":%s,\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
              ",\"flash\":%u,\"heap\":%u,\"largestHeap\":%u,\"psram\":%u,"
              "\"freePsram\":%u,\"largestPsram\":%u,\"pages\":%u,\"dirty\":%u,"
              "\"hits\":%u,\"misses\":%u,\"resetReason\":%d,\"uptime\":%lu,\"slot\":\"%s\",\"ota\":\"%s\"}",
+             unsigned(usb_media_generation()), lock && is_usb_mounted() && !usb_ntfs() && !public_read &&
+             (!station_session || project_can_write()) ? "true" : "false",
              public_read ? "true" : "false", account, (station_session ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
              getCpuFrequencyMhz(), station_session ? WiFi.getHostname() : WiFi.softAPSSID().c_str(), is_usb_mounted() ? "true" : "false", lock && usb_ntfs() ? "true" : "false", station_session ? "true" : "false", usb_mount_state(), total, free,
              ESP.getFlashChipSize(), ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
@@ -394,12 +415,24 @@ esp_err_t download(httpd_req_t* req) {
     return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
+bool writable_mount(httpd_req_t* req) {
+    if (!station_session) return true;
+    char actual[16], expected[16];
+    snprintf(expected, sizeof(expected), "%u", unsigned(usb_media_generation()));
+    if (!public_read && project_can_write() &&
+        httpd_req_get_hdr_value_str(req, "X-Storage-Generation", actual, sizeof(actual)) == ESP_OK &&
+        !strcmp(actual, expected)) return true;
+    reject(req, "403 Forbidden", "Drive changed or read-only. Refresh and enable writes over UART.");
+    return false;
+}
+
 esp_err_t upload(httpd_req_t* req) {
     if (!authorized(req)) return ESP_FAIL;
     if (req->content_len > max_upload) return reject(req, "413 Payload Too Large", "Upload exceeds 64 MiB.");
     char path[280];
     if (!request_path(req, "path", path)) return reject(req, "400 Bad Request", "Invalid path.");
     StagedStorageFile file;
+    if (!writable_mount(req)) return ESP_FAIL;
     const auto opened = file.open(path);
     if (opened != StorageStatus::Ok) {
         // Drain small rejected bodies so closing the socket does not reset
@@ -463,6 +496,7 @@ esp_err_t change_file(httpd_req_t* req) {
     if (req->content_len) return reject(req, "400 Bad Request", "Unexpected request body.");
     UsbStorageLock lock;
     if (!lock || !is_usb_mounted()) return reject(req, "503 Service Unavailable", "Storage unavailable.");
+    if (!writable_mount(req)) return ESP_FAIL;
     if (usb_ntfs()) return storage_failure(req, StorageStatus::ReadOnly);
     char path[280];
     if (!user_path(req, "path", path)) return reject(req, "400 Bad Request", "Invalid path.");
@@ -491,6 +525,68 @@ esp_err_t eject(httpd_req_t* req) {
     if (!usb_eject()) return reject(req, "503 Service Unavailable", "Could not eject.");
     return reply(req, "200 OK", "Unmounted. The drive can be removed.");
 }
+
+esp_err_t mode_info(httpd_req_t* req) {
+    if (req->handle == project_server) {
+        if (!allowed_host(req)) return ESP_FAIL;
+        std::lock_guard<std::mutex> lock(session_guard);
+        if (!current_session(req)) return reject(req, "401 Unauthorized", "Sign in on the hub.");
+    } else {
+        if (public_read) return reject(req, "403 Forbidden", "Dashboard login required.");
+        if (!authorized(req)) return ESP_FAIL;
+    }
+    char json[1600];
+    project_status(json, sizeof(json));
+    return reply(req, "200 OK", json, "application/json");
+}
+
+esp_err_t mode_control(httpd_req_t* req) {
+    if (!authorized(req)) return ESP_FAIL;
+    char action[280], value[280];
+    if (req->content_len || !request_path(req, "action", action))
+        return reject(req, "400 Bad Request", "Expected a project action.");
+    bool ok = false;
+    if (!strcmp(action, "start")) ok = project_start(nullptr);
+    else if (!strcmp(action, "profile") && request_path(req, "name", value)) ok = project_start(value);
+    else if (!strcmp(action, "stop")) ok = project_stop();
+    else if (!strcmp(action, "read") && request_path(req, "path", value)) ok = project_read(value);
+    else if (!strcmp(action, "standalone") && standalone_select(nullptr)) {
+        auto result = reply(req, "200 OK", "Restarting in standalone mode.");
+        delay(400);
+        ESP.restart();
+        return result;
+    }
+    return ok ? reply(req, "200 OK", "Accepted.") :
+        reject(req, "409 Conflict", "Check mode, profile and media. Eject storage before standalone launch.");
+}
+
+esp_err_t project_view(httpd_req_t* req) {
+    if (!allowed_host(req)) return ESP_FAIL;
+    httpd_resp_set_hdr(req, "Content-Security-Policy", "default-src 'none'; connect-src 'self'; "
+        "style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
+    return reply(req, "200 OK", R"VIEW(<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Storage OS · Live project</title>
+<style>body{background:#eef4f2;color:#153735;max-width:720px;margin:8vh auto;padding:18px;font:16px system-ui}
+main{background:white;border-radius:18px;padding:24px}a{color:#08634d}pre{padding:16px;border-radius:12px;
+background:#103934;color:#d3ffe9;white-space:pre-wrap;overflow-wrap:anywhere}</style>
+<main><a id="back">Storage OS dashboard</a><h1 id="name">Live project</h1>
+<p id="detail" role="status">Connecting…</p><pre id="log"></pre></main>
+<script>
+const el=id=>document.getElementById(id);
+el('back').href='http://'+location.hostname+'/dashboard';
+async function poll(){
+ try{
+  const r=await fetch('/api/project',{cache:'no-store'});
+  if(!r.ok)throw Error('Sign in on the dashboard using this same hostname.');
+  const p=await r.json();
+  el('name').textContent=p.name||'Storage mode';
+  el('detail').textContent=p.mode==='integrated'?'Core 1 · GPIO '+p.pin+' · '+p.period+' ms · '+p.ticks+' samples':p.mode;
+  el('log').textContent=p.log;
+ }catch(e){el('name').textContent='Live project';el('log').textContent='';el('detail').textContent=e.message;}
+ setTimeout(poll,2000);
+}poll();
+</script></html>)VIEW", "text/html; charset=utf-8");
+}
 }
 
 bool web_server_init(const char* admin_password, bool station, const char* user, bool directory) {
@@ -518,7 +614,9 @@ bool web_server_init(const char* admin_password, bool station, const char* user,
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = HTTP_PORT;
     config.stack_size = 12288;
-    config.max_uri_handlers = 15;
+    config.max_uri_handlers = 17;
+    config.core_id = 0;
+    config.max_resp_headers = 10;
     config.lru_purge_enable = true;
     config.max_open_sockets = 4;
     config.recv_wait_timeout = 5;
@@ -530,6 +628,8 @@ bool web_server_init(const char* admin_password, bool station, const char* user,
         {"/choose", HTTP_GET, directory_page, nullptr},
         {"/api/login", HTTP_POST, sign_in, nullptr},
         {"/api/logout", HTTP_POST, sign_out, nullptr},
+        {"/api/project", HTTP_GET, mode_info, nullptr},
+        {"/api/project", HTTP_POST, mode_control, nullptr},
         {"/api/stats", HTTP_GET, stats, nullptr},
         {"/api/list", HTTP_GET, list_files, nullptr},
         {"/api/download", HTTP_GET, download, nullptr},
@@ -546,12 +646,28 @@ bool web_server_init(const char* admin_password, bool station, const char* user,
         }, nullptr},
     };
     for (const auto& route : routes) {
-        if (station && route.method != HTTP_GET && route.handler != sign_in && route.handler != sign_out) continue;
+        if (station && !strncmp(route.uri, "/api/firmware", 13)) continue;
         if (!ota_updates_enabled() && !strncmp(route.uri, "/api/firmware", 13)) continue;
         if (httpd_register_uri_handler(server, &route) != ESP_OK) {
             httpd_stop(server);
             server = nullptr;
             return false;
+        }
+    }
+    if (!public_read) {
+        config.server_port = 8080;
+        ++config.ctrl_port;
+        config.max_open_sockets = 2;
+        config.max_uri_handlers = 2;
+        config.stack_size = 8192;
+        const httpd_uri_t view{"/", HTTP_GET, project_view, nullptr};
+        const httpd_uri_t info{"/api/project", HTTP_GET, mode_info, nullptr};
+        if (httpd_start(&project_server, &config) != ESP_OK ||
+            httpd_register_uri_handler(project_server, &view) != ESP_OK ||
+            httpd_register_uri_handler(project_server, &info) != ESP_OK) {
+            if (project_server) httpd_stop(project_server);
+            project_server = nullptr;
+            Serial.println("[APP] Project view unavailable. Use the main dashboard.");
         }
     }
     return true;

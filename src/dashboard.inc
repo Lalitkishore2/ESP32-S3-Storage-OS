@@ -31,6 +31,12 @@ dl div{border-top:1px solid var(--line);padding-top:10px}dd{margin:3px 0 0;font-
 .toolbar{margin:12px 0}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:10px;border-bottom:1px solid var(--line)}
 .actions button{margin:2px}#rows td:first-child button{overflow-wrap:anywhere}
 @media(max-width:520px){body{padding:14px}section,details,form{padding:16px}td,th{padding:6px}header{margin-bottom:12px}.toolbar button{font-size:.87rem}}
+#terminal{background:#103934;color:#dcfff3;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;padding:14px;max-height:220px;overflow:auto}
+#projects summary{font-size:1rem}#projects p{margin:6px 0}#mode{font-weight:650;color:var(--green)}
+#panel input[type=checkbox]{width:17px;height:17px;vertical-align:middle;margin-right:8px}
+#batch{border-top:1px solid var(--line);padding-top:10px}#rows td{overflow-wrap:anywhere}
+#rows td button{padding:6px}#rows td:last-child{max-width:180px}
+@media(max-width:520px){#rows td:last-child{max-width:88px}#rows button{font-size:.8rem}}
 </style></head><body>
 <form id="login" hidden>
 <div class="brand">▤ &nbsp; Storage OS</div><h1>Sign in</h1><p id="destination"></p>
@@ -46,6 +52,18 @@ dl div{border-top:1px solid var(--line);padding-top:10px}dd{margin:3px 0 0;font-
 <button id="logout">Sign out</button></div></header>
 <div class="row"><div><h1>USB storage</h1><p id="state" aria-live="polite">Checking storage…</p></div>
 <span id="access"></span></div>
+<section id="projects" hidden>
+<div class="row"><h2>Projects</h2><span id="mode"></span></div>
+<p id="running"></p>
+<div class="toolbar"><button id="start" class="primary">Start integrated</button>
+<button id="stop">Stop project</button><a id="live" target="_blank" rel="noopener">Live project ↗</a>
+<button id="apps">USB projects</button><button id="standalone">Start standalone</button></div>
+<p id="modeNote" role="status"></p>
+<details id="console"><summary>Live console &amp; setup</summary>
+<pre id="terminal"></pre>
+<p>Integrated mode keeps file access online. The built-in monitor samples BOOT on GPIO 0. Open /apps and run a .hub profile to change the pin or interval.</p>
+<p>Standalone takes over the board. Install a trusted binary in slot 1 with the <a href="https://lalitkishore2.github.io/ESP32-S3-Storage-OS/" target="_blank" rel="noopener noreferrer">USB installer</a>. Use Programs to return to Storage OS.</p></details>
+</section>
 <section><div class="row"><h2>Files</h2><button id="refresh" type="button">Refresh</button></div>
 <p id="notice" role="status"></p>
 <div id="empty"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="20" width="36" height="18" rx="5"/><path d="M6 24 12 11Q13 9 16 9H32Q35 9 36 11L42 24M13 29H24M33 29H36"/></svg>
@@ -54,9 +72,12 @@ dl div{border-top:1px solid var(--line);padding-top:10px}dd{margin:3px 0 0;font-
 <div class="toolbar"><button id="up" type="button">Parent folder</button>
 <button id="mkdir" type="button">New folder</button><button id="eject" type="button">Eject USB</button>
 <input type="search" id="filter" aria-label="Filter files" placeholder="Filter this folder"></div>
-<div class="toolbar" id="uploads"><label for="file">Upload file</label><input id="file" type="file">
+<div class="toolbar" id="uploads"><label for="file">Upload file</label><input id="file" type="file" multiple>
 <button id="upload" type="button" class="primary">Upload</button><progress id="progress" hidden></progress></div>
-<p id="path">/</p>
+<p id="permission"></p><p id="path">/</p>
+<div class="toolbar" id="batch"><label><input type="checkbox" id="all">Select visible</label>
+<button id="downloads">Download</button><button id="moves">Move</button><button id="deletes">Delete</button>
+<span id="count"></span></div>
 <table><thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col" id="actions">Actions</th></tr></thead><tbody id="rows"></tbody></table>
 </div></section>
 <details><summary>Board details &amp; performance</summary><dl id="stats"></dl></details>
@@ -69,6 +90,8 @@ dl div{border-top:1px solid var(--line);padding-top:10px}dd{margin:3px 0 0;font-
 <script>
 const $=id=>document.getElementById(id);
 let current='/', mounted=false, readOnly=false, station=false, busy=false, listed=false, otaState='disabled';
+let writable=false, generation=0, mode='storage', approved=false, guest=false, transfer=false, leaving=false;
+const chosen=()=>[...$('rows').querySelectorAll('tr:not([hidden]) input:checked')];
 const pathTo=name=>current==='/'?'/'+name:current+'/'+name;
 const url=(name,args={})=>{const query=new URLSearchParams(args).toString();return '/api/'+name+(query?'?'+query:'');};
 const mib=bytes=>(bytes/1048576).toFixed(1)+' MiB';
@@ -85,7 +108,7 @@ $('show').onclick=()=>{
 };
 function signedOut(message=''){
   $('panel').hidden=true;$('login').hidden=false;$('error').textContent=message;
-  $('rows').replaceChildren();$('stats').replaceChildren();$('password').value='';
+  $('terminal').textContent='';$('modeNote').textContent='';$('rows').replaceChildren();$('stats').replaceChildren();$('password').value='';
   $('file').value='';$('image').value='';$('signature').value='';
   mounted=listed=false;current='/';hidePassword();
   ($('user').value?$('password'):$('user')).focus();
@@ -108,16 +131,29 @@ $('logout').onclick=()=>run(async()=>{
 $('filter').oninput=()=>{
   const value=$('filter').value.toLowerCase();
   for(const row of $('rows').rows)row.hidden=!row.cells[0].textContent.toLowerCase().includes(value);
+  controls();
 };
 function controls(){
+  const idle=mode==='storage';
+  $('start').disabled=busy||!idle;
+  $('stop').disabled=busy||mode!=='integrated';
+  $('apps').disabled=busy||!mounted;
+  $('standalone').disabled=busy||mounted||!idle||!approved;
+  $('live').hidden=mode!=='integrated';
+  $('all').disabled=busy;
+  const items=chosen();
+  $('count').textContent=items.length+' selected';
+  $('downloads').disabled=busy||!items.length||items.some(i=>i.dataset.folder==='true');
+  $('moves').disabled=$('deletes').disabled=busy||!items.length||!writable;
   $('logout').disabled=busy;
-  for(const id of ['mkdir','eject','upload','file']) $(id).disabled=busy||!mounted||station||(readOnly&&id!=='eject');
+  for(const id of ['mkdir','eject','upload','file']) $(id).disabled=busy||!mounted||guest||(!writable&&id!=='eject');
   $('stage').disabled=busy||otaState==='ready_to_boot'; $('boot').disabled=busy||otaState!=='ready_to_boot';
   $('up').disabled=busy||current==='/'; $('refresh').disabled=busy;
   for(const button of $('rows').querySelectorAll('button')) button.disabled=busy;
 }
 async function call(name,args={},method='GET',body){
   const headers=method==='GET'?{}:{'X-Storage-Request':'1'};
+  if(method!=='GET'&&station)headers['X-Storage-Generation']=String(generation);
   const response=await fetch(url(name,args),{method,headers,body,cache:'no-store'});
   if(response.status===401){signedOut();throw Error('Sign in to continue.');}
   if(!response.ok) throw Error(await response.text()||'Request failed');
@@ -130,19 +166,28 @@ function button(label,action){
 async function list(folder){
   if(!mounted) return;
   const result=await (await call('list',{path:folder})).json();
+  $('all').checked=false;
   if(current!==folder)$('filter').value='';
   current=folder; listed=true; $('path').textContent=current; $('rows').replaceChildren();
   for(const item of result.items){
     const path=pathTo(item.name), row=$('rows').insertRow();
     const name=row.insertCell(), size=row.insertCell(), actions=row.insertCell();
-    actions.className='actions';actions.hidden=readOnly||station;
+    const check=document.createElement('input');
+    check.type='checkbox';check.dataset.folder=String(item.directory);check.value=item.name;
+    check.setAttribute('aria-label','Select '+item.name);check.onchange=controls;name.append(check);
+    actions.className='actions';actions.hidden=guest;
+    if(!guest&&!item.directory){
+      if(current==='/apps'&&/\.hub$/i.test(item.name)&&mode==='storage')
+        actions.append(button('Run profile',()=>changeMode({action:'profile',name:item.name})));
+      if(mode==='integrated')actions.append(button('Read in project',()=>changeMode({action:'read',path})));
+    }
     size.textContent=item.directory?'Folder':item.size.toLocaleString()+' B';
     if(item.directory) name.append(button(item.name,()=>run(()=>list(path))));
     else{
       const link=document.createElement('a'); link.href=url('download',{path});
       link.download=item.name; link.textContent=item.name; name.append(link);
     }
-    if(!readOnly&&!station) actions.append(button('Move',()=>{const destination=prompt('New absolute path',path);
+    if(writable) actions.append(button('Move',()=>{const destination=prompt('New absolute path',path);
       if(destination&&destination!==path) run(async()=>{await call('move',{path,destination},'POST');await list(current);});
     }),button('Delete',()=>{if(confirm('Delete '+path+' and any contents?'))
       run(async()=>{await call('delete',{path},'POST');await list(current);});
@@ -152,12 +197,48 @@ async function list(folder){
   if(result.truncated) $('notice').textContent='Showing the first 256 entries.';
   else if(!result.items.length) $('notice').textContent='This folder is empty.';
 }
+async function projectInfo(){
+  const p=await (await call('project')).json();
+  mode=p.mode;approved=p.standalone;
+  $('mode').textContent=mode==='storage'?'Storage mode':mode==='integrated'?'Integrated mode':mode+'…';
+  $('running').textContent=p.name?p.name+' · Core 1 · '+p.ticks+' samples':'Storage services online. No integrated project is running.';
+  $('live').href='http://'+location.hostname+':8080/';
+  $('terminal').textContent=p.log||'Waiting for project output.';
+  $('terminal').scrollTop=$('terminal').scrollHeight;
+  $('standalone').title=approved?'Stop the project and unplug storage first.':'Launch a trusted app once from the USB installer first.';
+}
+function changeMode(args){
+  run(async()=>{
+    $('modeNote').textContent='';
+    try{
+      await call('project',args,'POST');
+      if(args.action==='standalone'){
+        leaving=true;
+        $('modeNote').textContent='Standalone selected. Use the project return action or USB installer to restore the dashboard.';
+        return;
+      }
+      await new Promise(resolve=>setTimeout(resolve,200));await status();
+      if(args.action==='read'){$('console').open=true;$('modeNote').textContent='Read requested. See the console for the checksum.';}
+    }catch(e){$('modeNote').textContent=e.message;}
+  });
+}
+$('start').onclick=()=>changeMode({action:'start'});
+$('stop').onclick=()=>changeMode({action:'stop'});
+$('apps').onclick=()=>run(()=>list('/apps'));
+$('standalone').onclick=()=>{
+  if(confirm('Start the USB-approved slot 1 image? Unplug all storage first. The dashboard will stop until you return to Storage OS.'))changeMode({action:'standalone'});
+};
 async function status(){
   const s=await(await call('stats')).json();
-  const transition=mounted!==s.mounted||readOnly!==s.readOnly;
+  const oldMode=mode;
+  guest=!!s.guest;
+  $('projects').hidden=guest;
+  if(!guest)await projectInfo();
+  const transition=mounted!==s.mounted||readOnly!==s.readOnly||generation!==s.generation||writable!==s.writable;
+  generation=s.generation;writable=s.writable;
   readOnly=s.readOnly; station=s.station;
   mounted=s.mounted; otaState=s.ota; $('firmware').hidden=station||otaState==='disabled';
-  $('state').textContent=mounted?(readOnly?'NTFS - Read only - '+mib(s.capacity):station?'FAT - Read only':s.capacity?mib(s.free)+' free of '+mib(s.capacity):'USB mounted'):({
+  $('state').textContent=mounted?(readOnly?'NTFS - Read only - '+mib(s.capacity):!writable?'FAT - Read only':s.capacity?mib(s.free)+' free of '+mib(s.capacity):'USB mounted'):({
     waiting:'Waiting for USB storage',ejected:'Drive ejected',disconnected:'USB disconnected',
     device_not_ready:'USB adapter detected. Disk is not ready.',
     mount_failed:'Could not mount USB storage',fault:'USB host error',mounting:'Mounting USB storage'
@@ -165,15 +246,17 @@ async function status(){
   $('panel').hidden=false;$('login').hidden=true;
   $('identity').textContent=(s.guest?'Guest':s.login)+' · '+s.ip;
   $('logout').hidden=s.guest;
-  $('access').textContent=station||readOnly?'Read only':'File management';
+  $('access').textContent=writable?'File management':'Read only';
   $('files').hidden=!mounted;$('empty').hidden=mounted;
   $('emptyTitle').textContent=$('state').textContent;
   $('hint').textContent=s.usbState==='ejected'?'Safe to unplug the drive.':
     s.usbState==='device_not_ready'?'Check the enclosure and its power supply.':
     s.usbState==='mount_failed'?'Check the filesystem. FAT32 and compatible NTFS volumes are supported.':
+    s.usbState==='mounting'?'Waiting for the drive to become ready.':
     'Connect a drive to the USB port. Keep COM connected for power.';
-  $('actions').hidden=$('mkdir').hidden=$('uploads').hidden=station||readOnly;
-  $('eject').hidden=station;
+  $('actions').hidden=$('eject').hidden=guest;
+  $('mkdir').hidden=$('uploads').hidden=$('moves').hidden=$('deletes').hidden=!writable;
+  $('permission').textContent=station&&!guest&&!writable&&!readOnly?'To enable FAT writes for this mount, send WRITE ON over COM at 115200 baud.':'';
   document.title=s.device+' | Storage Hub';
   const metrics=[['Login ID',s.login],['IP address',s.ip],['Local address',s.station?s.device+'.local':s.device],['Storage CPU',s.cpuMHz+' MHz'],['Flash',mib(s.flash)],['Free internal heap',s.heap.toLocaleString()+' B'],
     ['Largest heap block',s.largestHeap.toLocaleString()+' B'],['Free PSRAM',mib(s.freePsram)+' of '+mib(s.psram)],
@@ -186,6 +269,7 @@ async function status(){
   }));
   if(!mounted){current='/';listed=false;$('rows').replaceChildren();$('path').textContent='/';}
   if(transition){$('notice').textContent='';$('filter').value='';if(mounted) await list('/');}
+  else if(mounted&&oldMode!==mode)await list(current);
 }
 async function run(action,showError=true){
   if(busy) return;
@@ -207,12 +291,47 @@ $('mkdir').addEventListener('click',()=>{const name=prompt('Folder name');if(nam
 $('eject').addEventListener('click',()=>run(async()=>{
   const response=await call('eject',{},'POST');await status();$('notice').textContent=await response.text();
 }));
-$('upload').addEventListener('click',()=>{const file=$('file').files[0];
-  if(!file){$('notice').textContent='Choose a file first.';return;}
-  run(async()=>{$('progress').hidden=false;
-    try{await call('upload',{path:pathTo(file.name)},'PUT',file);$('file').value='';await list(current);}
-    finally{$('progress').hidden=true;}
+window.addEventListener('beforeunload',e=>{if(transfer){e.preventDefault();e.returnValue=true;}});
+function batch(items,operation){
+  if(!items.length)return;
+  run(async()=>{
+    transfer=true;
+    const progress=$('progress');progress.hidden=false;progress.max=items.length;progress.value=0;
+    let error;
+    try{
+      for(const item of items){
+        $('notice').textContent='Processing '+(progress.value+1)+' of '+items.length;
+        await operation(item);progress.value++;
+      }
+    }catch(e){error=e;}
+    finally{transfer=false;progress.hidden=true;}
+    if(!$('panel').hidden&&mounted)await list(current);
+    $('notice').textContent=progress.value+' of '+items.length+' completed.'+(error?' '+error.message:'');
   });
+}
+$('upload').onclick=()=>{
+  const files=[...$('file').files];
+  if(!files.length){$('notice').textContent='Choose files first.';return;}
+  $('file').value='';
+  batch(files,file=>call('upload',{path:pathTo(file.name)},'PUT',file));
+};
+$('all').onchange=()=>{
+  for(const box of $('rows').querySelectorAll('tr:not([hidden]) input'))box.checked=$('all').checked;
+  controls();
+};
+$('deletes').onclick=()=>{
+  const items=chosen();
+  if(confirm('Permanently delete '+items.length+' selected entries and their contents?'))
+    batch(items,i=>call('delete',{path:pathTo(i.value)},'POST'));
+};
+$('moves').onclick=()=>{
+  const target=prompt('Existing destination folder, starting with /');
+  if(target&&target.startsWith('/'))batch(chosen(),i=>call('move',{path:pathTo(i.value),destination:target.replace(/\/+$/,'')+'/'+i.value},'POST'));
+};
+$('downloads').onclick=()=>batch(chosen(),async i=>{
+  const blob=await(await call('download',{path:pathTo(i.value)})).blob();
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=i.value;
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 });
 $('stage').addEventListener('click',()=>run(async()=>{
   const image=$('image').files[0], signature=$('signature').value.trim();
@@ -236,5 +355,5 @@ $('boot').addEventListener('click',()=>{
 });
 controls();
 run(status,false);
-setInterval(()=>{if(!document.hidden&&!$('panel').hidden)run(status,false);},5000);
+setInterval(()=>{if(!document.hidden&&!$('panel').hidden&&!leaving)run(status,false);},4000);
 </script></body></html>)HTML";
