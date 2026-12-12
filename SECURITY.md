@@ -2,7 +2,7 @@
 
 Rotate all Wi-Fi credentials that appeared in earlier revisions. Public Git history and existing firmware images can retain them. Treat flash backups as private.
 
-The network starts after physical UART provisioning. The default build stores credentials in unencrypted NVS. HTTP Basic provides no application-layer encryption, so use the hotspot with trusted clients only. An administrator must authenticate before accessing files or telemetry. Writes require the custom header and enforce the same origin when a browser supplies Origin. Five failed logins trigger a ten-second device-wide cooldown.
+The network starts after physical UART provisioning. The default build stores credentials in unencrypted NVS. HTTP Basic provides no application-layer encryption, so use the hotspot with trusted clients only. The standalone hotspot requires login. In shared Wi-Fi mode, leaving the dashboard password blank explicitly permits anonymous access to telemetry, directory listings and downloads. Only GET routes are registered in shared Wi-Fi mode. Use a strong unique password to keep files private. Physical UART access permits changing these settings. Writes require the custom header and enforce the same origin when a browser supplies Origin. Five failed logins trigger a ten-second device-wide cooldown.
 
 ## Signed OTA
 

@@ -1,3 +1,4 @@
+#include "ntfs_reader.h"
 #include "storage_service.h"
 #include "config.h"
 #include <Arduino.h>
@@ -24,16 +25,22 @@ StorageStatus last_error() {
 }
 
 StorageReader::~StorageReader() {
-    if (file_) close();
+    if (file_ || ntfs_) close();
 }
 
 StorageStatus StorageReader::open(const char* path) {
     if (!lock_) return StorageStatus::Busy;
     if (!is_usb_mounted()) return StorageStatus::Unmounted;
-    if (file_) return StorageStatus::Busy;
+    if (file_ || ntfs_) return StorageStatus::Busy;
 
     char safe[280];
     if (!sanitize_storage_user_path(path, safe, sizeof(safe), false)) return StorageStatus::InvalidPath;
+    if (auto reader = usb_ntfs()) {
+        if (!reader->open(safe + sizeof(VFS_MOUNT_PATH) - 1, size_)) return StorageStatus::NotFound;
+        position_ = 0;
+        ntfs_ = reader;
+        return StorageStatus::Ok;
+    }
     struct stat status{};
     if (stat(safe, &status) != 0) return last_error();
     if (!S_ISREG(status.st_mode) || status.st_size < 0) return StorageStatus::InvalidPath;
@@ -44,7 +51,11 @@ StorageStatus StorageReader::open(const char* path) {
 }
 
 StorageStatus StorageReader::seek(uint64_t offset) {
-    if (!file_ || !is_usb_mounted()) return StorageStatus::Unmounted;
+    if ((!file_ && !ntfs_) || !is_usb_mounted()) return StorageStatus::Unmounted;
+    if (ntfs_ && offset <= size_) {
+        position_ = offset;
+        return StorageStatus::Ok;
+    }
     if (offset > size_ || offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max())) {
         return StorageStatus::InvalidPath;
     }
@@ -52,9 +63,16 @@ StorageStatus StorageReader::seek(uint64_t offset) {
 }
 
 StorageResult StorageReader::read(void* buffer, size_t length) {
-    if (!file_ || !is_usb_mounted()) return {StorageStatus::Unmounted, 0};
+    if ((!file_ && !ntfs_) || !is_usb_mounted()) return {StorageStatus::Unmounted, 0};
     if (!buffer && length) return {StorageStatus::InvalidPath, 0};
     if (!length) return {StorageStatus::Ok, 0};
+    if (ntfs_) {
+        if (size_ - position_ < length) length = size_ - position_;
+        if (!ntfs_->read(position_, buffer, length) || !is_usb_mounted())
+            return {is_usb_mounted() ? StorageStatus::IoError : StorageStatus::Unmounted, 0};
+        position_ += length;
+        return {StorageStatus::Ok, length};
+    }
     const size_t count = fread(buffer, 1, length, file_);
     const auto result = !is_usb_mounted() ? StorageStatus::Unmounted :
                         ferror(file_) ? StorageStatus::IoError : StorageStatus::Ok;
@@ -62,6 +80,10 @@ StorageResult StorageReader::read(void* buffer, size_t length) {
 }
 
 StorageStatus StorageReader::close() {
+    if (ntfs_) {
+        ntfs_ = nullptr;
+        return is_usb_mounted() ? StorageStatus::Ok : StorageStatus::Unmounted;
+    }
     if (!file_) return StorageStatus::IoError;
     FILE* file = file_;
     file_ = nullptr;
@@ -79,6 +101,7 @@ StagedStorageFile::~StagedStorageFile() {
 StorageStatus StagedStorageFile::open(const char* path) {
     if (!lock_) return StorageStatus::Busy;
     if (!is_usb_mounted()) return StorageStatus::Unmounted;
+    if (usb_ntfs()) return StorageStatus::ReadOnly;
     if (fd_ >= 0 || temporary_[0]) return StorageStatus::Busy;
     if (!sanitize_storage_user_path(path, destination_, sizeof(destination_), false)) {
         return StorageStatus::InvalidPath;

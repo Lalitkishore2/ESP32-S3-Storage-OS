@@ -1,8 +1,10 @@
 #include "usb_msc.h"
+#include "ntfs_reader.h"
 #include "config.h"
 #include "mm_manager.h"
 #include "usb/usb_host.h"
 #include "usb/msc_host.h"
+#include "esp_private/msc_scsi_bot.h"
 #include "usb/msc_host_vfs.h"
 #include "ff.h"
 #include <atomic>
@@ -15,7 +17,7 @@ static msc_host_vfs_handle_t s_vfs;
 static std::atomic<msc_host_device_handle_t> s_mounted_device{nullptr};
 static std::atomic<uint32_t> s_generation{0};
 static std::atomic<bool> s_event_overflow{false};
-enum class UsbState { Uninitialized, Waiting, Mounting, Mounted, Ejected, Disconnected, MountFailed, Fault };
+enum class UsbState { Uninitialized, Waiting, Mounting, Mounted, Ejected, Disconnected, NotReady, MountFailed, Fault };
 static std::atomic<UsbState> s_state{UsbState::Uninitialized};
 static bool s_teardown_failed;
 static uint64_t s_total;
@@ -23,6 +25,9 @@ static uint64_t s_free;
 static TickType_t s_capacity_tick;
 static bool s_capacity_valid;
 static bool s_initialized;
+static NtfsReader s_reader;
+static bool s_ntfs;
+NtfsReader* usb_ntfs() { return s_ntfs ? &s_reader : nullptr; }
 
 UsbStorageLock::UsbStorageLock()
     : locked_(s_storage_lock && xSemaphoreTakeRecursive(s_storage_lock, pdMS_TO_TICKS(2000)) == pdTRUE) {}
@@ -42,6 +47,7 @@ const char* usb_mount_state() {
         case UsbState::Mounted: return "mounted";
         case UsbState::Ejected: return "ejected";
         case UsbState::Disconnected: return "disconnected";
+        case UsbState::NotReady: return "device_not_ready";
         case UsbState::MountFailed: return "mount_failed";
         case UsbState::Fault: return "fault";
     }
@@ -62,6 +68,7 @@ static bool release_device() {
     if (s_teardown_failed) return false;
     s_mounted_device.store(nullptr);
     s_capacity_valid = false;
+    s_ntfs = false;
     s_total = s_free = 0;
     if (s_vfs) {
         auto vfs = s_vfs;
@@ -92,21 +99,45 @@ static bool release_device() {
 bool usb_eject() {
     UsbStorageLock lock;
     if (!lock || !is_usb_mounted()) return false;
-    if (mm_is_ready() && !mm_flush_all()) return false;
+    if (!s_ntfs && mm_is_ready() && !mm_flush_all()) return false;
     if (!is_usb_mounted()) return false;
     if (!release_device()) return false;
     s_state.store(UsbState::Ejected);
     return true;
 }
 
+// Observe the pinned MSC driver's existing REQUEST SENSE without issuing
+// any additional commands to the disk. Retry only a not-ready response.
+static std::atomic<bool> s_not_ready{false};
+extern "C" esp_err_t __real_scsi_cmd_sense(msc_host_device_handle_t, scsi_sense_data_t*);
+extern "C" esp_err_t __wrap_scsi_cmd_sense(msc_host_device_handle_t dev, scsi_sense_data_t* sense) {
+    *sense = {};
+    const auto result = __real_scsi_cmd_sense(dev, sense);
+    if (result == ESP_OK) {
+        Serial.printf("[USB] SCSI sense %02X/%02X/%02X\n", sense->key, sense->code, sense->code_q);
+        s_not_ready.store(sense->key == 2);
+    }
+    return result;
+}
+
 static void mount_device(uint8_t address) {
     if (s_device || s_teardown_failed) return;
+    Serial.println("[USB] MSC device detected.");
     s_state.store(UsbState::Mounting);
-    esp_err_t err = msc_host_install_device(address, &s_device);
+    esp_err_t err;
+    for (unsigned attempt = 0; ; ++attempt) {
+        s_not_ready.store(false);
+        err = msc_host_install_device(address, &s_device);
+        if (err == ESP_OK || !s_not_ready.load() || attempt == 2 ||
+            uxQueueMessagesWaiting(s_events)) break;
+        Serial.println("[USB] Waiting for disk spin-up.");
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (uxQueueMessagesWaiting(s_events)) break;
+    }
     if (err != ESP_OK) {
         Serial.printf("[USB] Enumeration failed: %s\n", esp_err_to_name(err));
         s_device = nullptr;
-        s_state.store(UsbState::MountFailed);
+        s_state.store(s_not_ready.load() ? UsbState::NotReady : UsbState::MountFailed);
         return;
     }
     msc_host_device_info_t info{};
@@ -116,10 +147,26 @@ static void mount_device(uint8_t address) {
         if (release_device()) s_state.store(UsbState::MountFailed);
         return;
     }
-    const esp_vfs_fat_mount_config_t config = {false, MAX_OPEN_FILES, 0};
-    err = msc_host_vfs_register(s_device, VFS_MOUNT_PATH, &config, &s_vfs);
-    if (err != ESP_OK) {
-        Serial.printf("[USB] FAT mount failed: %s\n", esp_err_to_name(err));
+    Serial.printf("[USB] Last LBA %lu, sector size %lu\n", (unsigned long)info.sector_count, (unsigned long)info.sector_size);
+    // usb-host-msc 1.1.4 reports READ CAPACITY(10)'s last LBA as sector_count.
+    // UINT32_MAX requires READ CAPACITY(16), unavailable in this driver.
+    const uint32_t sectors = info.sector_count == UINT32_MAX ? 0 : info.sector_count + 1;
+    const auto probe = s_reader.mount([](uint32_t sector, void* data) {
+        return msc_host_read_sector(s_device, sector, data, 512) == ESP_OK;
+    }, sectors);
+    if (probe == NtfsReader::Probe::Ntfs) {
+        s_ntfs = true;
+        s_total = s_reader.capacity();
+    } else if (probe == NtfsReader::Probe::FatCandidate) {
+        const esp_vfs_fat_mount_config_t config = {false, MAX_OPEN_FILES, 0};
+        err = msc_host_vfs_register(s_device, VFS_MOUNT_PATH, &config, &s_vfs);
+        if (err != ESP_OK) {
+            Serial.printf("[USB] FAT mount failed: %s\n", esp_err_to_name(err));
+            if (release_device()) s_state.store(UsbState::MountFailed);
+            return;
+        }
+    } else {
+        Serial.println("[USB] Unsupported or unreadable partition or filesystem.");
         if (release_device()) s_state.store(UsbState::MountFailed);
         return;
     }
@@ -127,7 +174,7 @@ static void mount_device(uint8_t address) {
     s_generation.fetch_add(1);
     s_state.store(UsbState::Mounted);
     s_mounted_device.store(s_device);
-    Serial.println("[USB] FAT volume mounted.");
+    Serial.println(s_ntfs ? "[USB] NTFS mounted read-only." : "[USB] FAT volume mounted.");
 }
 
 static void msc_app_task(void*) {
@@ -217,6 +264,7 @@ bool usb_msc_init() {
 }
 
 static void refresh_capacity() {
+    if (s_ntfs) return;
     const TickType_t now = xTaskGetTickCount();
     if (s_capacity_valid && now - s_capacity_tick < pdMS_TO_TICKS(5000)) return;
     FATFS* fs = nullptr;

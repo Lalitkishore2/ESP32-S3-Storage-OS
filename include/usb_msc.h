@@ -19,6 +19,9 @@ private:
 };
 
 bool usb_msc_init();
+class NtfsReader;
+// Access only while holding UsbStorageLock.
+NtfsReader* usb_ntfs();
 bool is_usb_mounted();
 const char* usb_mount_state();
 bool usb_eject();

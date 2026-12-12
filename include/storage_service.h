@@ -3,7 +3,7 @@
 #include "usb_msc.h"
 #include <cstdio>
 
-enum class StorageStatus { Ok, Busy, Unmounted, NotFound, InvalidPath, Exists, DiskFull, IoError };
+enum class StorageStatus { Ok, Busy, Unmounted, NotFound, InvalidPath, Exists, DiskFull, ReadOnly, IoError };
 
 struct StorageResult {
     StorageStatus status;
@@ -23,6 +23,8 @@ public:
 private:
     UsbStorageLock lock_;
     FILE* file_{};
+    NtfsReader* ntfs_{};
+    uint64_t position_{};
     uint64_t size_{};
 };
 

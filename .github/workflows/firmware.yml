@@ -28,7 +28,7 @@ jobs:
         run: |
           python scripts/check_credentials.py
           python scripts/check_dashboard.py
-          cppcheck --platform=unix32 --enable=warning,performance,portability --std=c++17 --error-exitcode=1 -I include src/main.cpp src/mm_io.cpp src/mm_manager.cpp src/mm_page_table.cpp src/ota_update.cpp src/storage_hub_app.cpp src/storage_path.cpp src/storage_service.cpp src/usb_msc.cpp src/web_server.cpp src/examples/usb_inspect.cpp
+          cppcheck --platform=unix32 --enable=warning,performance,portability --std=c++17 --error-exitcode=1 -I include src/main.cpp src/mm_io.cpp src/mm_manager.cpp src/mm_page_table.cpp src/ota_update.cpp src/storage_hub_app.cpp src/storage_path.cpp src/storage_service.cpp src/usb_msc.cpp src/ntfs_reader.cpp src/web_server.cpp src/examples/usb_inspect.cpp
       - name: Run native tests with sanitizers
         run: python scripts/test_native.py
       - name: Build both firmware profiles
@@ -38,6 +38,16 @@ jobs:
           python scripts/validate_build.py .pio/build/esp32-s3-devkitc-1 .pio/build/usb-inspect
           python scripts/test_image_validation.py .pio/build/esp32-s3-devkitc-1/firmware.bin
           python scripts/test_image_validation.py .pio/build/usb-inspect/firmware.bin
+      - name: Build self-contained USB installer
+        run: |
+          npm ci --prefix installer
+          npm run build --prefix installer
+          test -s installer/dist/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storage-hub-web-installer
+          path: installer/dist/index.html
+          if-no-files-found: error
       - name: Check documentation and package UART flash files
         run: |
           test -s README.md && test -s SECURITY.md && test -s docs/AUDIT.md && test -s docs/HARDWARE_TESTS.md

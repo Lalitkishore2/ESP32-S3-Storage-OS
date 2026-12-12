@@ -2,6 +2,33 @@
 
 Firmware for an ESP32-S3 N16R8 with one USB mass-storage drive. It provides an authenticated hotspot dashboard, binary file streaming, staged uploads, logical USB eject, PSRAM-backed pages, and optional signed OTA. A separate UART example demonstrates the storage SDK.
 
+## USB filesystem support
+
+Use FAT32 for saving files. Experimental NTFS support allows browsing and downloading ordinary files. The dashboard labels NTFS as read-only and disables changes. The firmware uses a sector reader without registering a writable filesystem for NTFS. It does not check Windows ACLs. Anyone with dashboard credentials can read accessible files, so use only media you intend to share.
+
+- Requires USB mass storage with 512-byte logical sectors and a capacity below 2 TiB.
+- Supports standalone NTFS, the first MBR type 07 partition if NTFS, or the first NTFS Microsoft Basic Data partition on a standard GPT with 128-byte entries. EFI partitions are skipped on GPT.
+- Use exact filenames. The reader limits record and index sizes to 4 KiB and names to 255 UTF-8 bytes. It skips system files, reparse points, sparse, compressed and encrypted files, DOS aliases and names with surrogate pairs. Complex extents and large directory trees may fail. Existing listing and transfer limits apply. NTFS free space is unknown.
+- BitLocker volumes, exFAT, ext4 and APFS are unsupported. The reader does not repair filesystems or replay journals. Safely eject media from the computer before use.
+
+Run `python3 scripts/test_ntfs.py` on Linux with g++, sanitizers and ntfs-3g utilities. It builds disposable file images in a temporary directory. No hardware disk is needed.
+
+## Browser installation
+
+[Open the USB installer](https://lalitkishore2.github.io/ESP32-S3-Storage-OS/)
+
+1. Open the released `index.html` in desktop Chrome or Edge, either locally or on a trusted HTTPS site. The installer includes the flasher and firmware. Users do not need PlatformIO, Node or Python. Windows must recognize the USB serial bridge. See [Web Serial](https://developer.chrome.com/docs/capabilities/serial) and [esptool-js](https://github.com/espressif/esptool-js).
+2. Remove external media, back up the board and connect its UART port using a USB data cable. Close serial monitors. Confirm N16R8 compatibility and the MAC address before installing. Installation rewrites the bootloader, partition table, OTA selection and app0. It leaves NVS in place. It does not securely wipe a used board.
+3. Choose **Wi-Fi setup** to connect to a trusted 2.4 GHz network. Enter each password twice. Leave the Wi-Fi password blank only for an open network. Use a unique dashboard password per board. Leaving the dashboard password blank explicitly enables anonymous read access for anyone who can reach the device. You can also use this tab without reinstalling. USB access permits network and admin password changes.
+4. Use **Find dashboard over USB** to retrieve the current address. When prompted, log in as `admin`. Network clients must be allowed to reach each other. Each device requests DHCP and advertises `hub-<12 lowercase MAC digits>.local` using mDNS. Some hotspots block peer traffic or multicast. Try the numeric IP from the hotspot phone itself.
+5. For another board, reconnect its UART cable and pick its port. The site sends credentials over USB only. The board stores settings in unencrypted NVS and reconnects after reset. A wrong network password can be replaced over UART.
+
+The shared Wi-Fi dashboard provides read-only HTTP access. It registers only dashboard, stats, directory listing and download routes. HTTP Basic and file transfers are unencrypted. Keep the device on a trusted network. The standalone hotspot setup below retains write support for FAT media.
+
+To build the single-file site after building the standard firmware, run `npm ci --prefix installer` and `npm run build --prefix installer`. Distribute only `installer/dist/index.html`. For a local preview run `python -m http.server 8765 --bind 127.0.0.1 --directory installer/dist`.
+
+For manual provisioning at 115200 baud send a line containing four tab-separated fields, `STA`, the SSID (1–32 bytes), the Wi-Fi passphrase (8–63 bytes or empty for open Wi-Fi), and a dashboard password (1–63 bytes). For anonymous read access use `PUBLIC` instead of `STA` and keep the last field empty, including the final tab. Tabs, CR, LF and NUL cannot appear inside fields. The board saves settings and restarts. Send `STATUS` for the address.
+
 ## Hardware
 
 | Signal | ESP32-S3 N16R8 |
@@ -29,7 +56,7 @@ The build pins PlatformIO Espressif32 7.0.1, Arduino-ESP32 2.0.17, and usb-host-
 1. If the board already has the old 8 MiB layout, follow [backup and migration](docs/MIGRATION.md) before uploading.
 2. Connect the board over UART. Run `& $pio run -e esp32-s3-devkitc-1 -t upload`. Append `--upload-port COMx` to select a specific port.
 3. Open the UART at 115200 with local echo disabled and Enter sending LF or CRLF. Tap RESET to see the provisioning prompt. On first boot send two distinct 16–63 character passwords, separated by one space. The first is the hotspot password, the second is the admin password. Use printable characters other than whitespace and choose unique values per device. Firmware stores them in NVS.
-4. Join the `Storage-xxxxxx` hotspot named on UART and open `http://192.168.4.1/`. Sign in as `admin`.
+4. Join the `hub-xxxxxxxxxxxx` hotspot named on UART and open `http://192.168.4.1/`. Sign in as `admin`.
 5. Use **Eject USB** before removing the drive. The release response indicates the software has closed and unmounted the drive. Persistence through power loss depends on the drive.
 
 The dashboard reports heap, PSRAM heap, USB free space, cache counts, reset reason, uptime and firmware slot. It supports binary upload/download, mkdir, move, delete and eject. Uploads are capped at 64 MiB and cannot overwrite existing files. Move also rejects existing destinations. Directory lists show up to 256 entries. Recursive deletion has a depth and entry budget and can partially complete.

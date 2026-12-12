@@ -1,3 +1,4 @@
+#include "ntfs_reader.h"
 #include "mm_io.h"
 #include "mm_manager.h"
 #include "usb_msc.h"
@@ -15,6 +16,8 @@ TickType_t test_ticks;
 static bool mounted = true;
 static uint32_t generation = 1;
 static bool fail_sync;
+static NtfsReader* reader;
+NtfsReader* usb_ntfs() { return reader; }
 bool is_usb_mounted() { return mounted; }
 uint32_t usb_media_generation() { return generation; }
 UsbStorageLock::UsbStorageLock() : locked_(true) {}
@@ -178,5 +181,11 @@ int main() {
     test_disk_records();
     test_cache_failure();
     test_file_service();
+    NtfsReader ntfs{};
+    reader = &ntfs;
+    StagedStorageFile upload;
+    assert(upload.open("/blocked.bin") == StorageStatus::ReadOnly);
+    assert(access(VFS_MOUNT_PATH "/blocked.bin", F_OK) != 0);
+    reader = nullptr;
     puts("PASS: path validation, page table, disk records, failed sync, media generation, staged binary files");
 }

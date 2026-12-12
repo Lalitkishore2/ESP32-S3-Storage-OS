@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory(prefix="storage-os-unit-") as temporary:
         "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-no-pie",
         '-DVFS_MOUNT_PATH="test_media"', "-Itest/native/stubs", "-Iinclude",
         "test/native/storage_test.cpp", "src/mm_manager.cpp", "src/mm_page_table.cpp",
-        "src/mm_io.cpp", "src/storage_path.cpp", "src/storage_service.cpp", "-Wl,--wrap=fsync", "-o", str(executable),
+        "src/mm_io.cpp", "src/storage_path.cpp", "src/storage_service.cpp", "src/ntfs_reader.cpp", "-Wl,--wrap=fsync", "-o", str(executable),
     ], cwd=root, check=True)
     subprocess.run([str(executable)], cwd=temporary, check=True,
                    env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"})

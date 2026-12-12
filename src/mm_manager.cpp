@@ -202,7 +202,7 @@ bool mm_unpin(void*) { return false; }
 size_t mm_read(mm_page_id_t id, void* buf, size_t len) {
     if (!s_mm_initialized || !buf || len == 0 || id == MM_INVALID_PAGE_ID) return 0;
     UsbStorageLock storage;
-    if (!storage || !is_usb_mounted()) return 0;
+    if (!storage || !is_usb_mounted() || usb_ntfs()) return 0;
     if (len > MM_PAGE_SIZE) len = MM_PAGE_SIZE;
 
     if (xSemaphoreTake(s_mm_mutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
@@ -279,7 +279,7 @@ size_t mm_read(mm_page_id_t id, void* buf, size_t len) {
 size_t mm_write(mm_page_id_t id, const void* buf, size_t len) {
     if (!s_mm_initialized || !buf || len == 0 || id == MM_INVALID_PAGE_ID) return 0;
     UsbStorageLock storage;
-    if (!storage || !is_usb_mounted()) return 0;
+    if (!storage || !is_usb_mounted() || usb_ntfs()) return 0;
     if (len > MM_PAGE_SIZE) len = MM_PAGE_SIZE;
 
     if (xSemaphoreTake(s_mm_mutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
@@ -337,7 +337,7 @@ size_t mm_write(mm_page_id_t id, const void* buf, size_t len) {
 bool mm_flush(mm_page_id_t id) {
     if (!s_mm_initialized || id == MM_INVALID_PAGE_ID) return false;
     UsbStorageLock storage;
-    if (!storage || !is_usb_mounted()) return false;
+    if (!storage || !is_usb_mounted() || usb_ntfs()) return false;
     if (xSemaphoreTake(s_mm_mutex, pdMS_TO_TICKS(1000)) != pdTRUE) return false;
     refresh_cache_generation();
     auto* entry = s_page_table.lookup(id);
@@ -357,7 +357,7 @@ bool mm_flush(mm_page_id_t id) {
 bool mm_flush_all() {
     if (!s_mm_initialized) return false;
     UsbStorageLock storage;
-    if (!storage || !is_usb_mounted()) return false;
+    if (!storage || !is_usb_mounted() || usb_ntfs()) return false;
 
     if (xSemaphoreTake(s_mm_mutex, pdMS_TO_TICKS(2000)) != pdTRUE) return false;
 

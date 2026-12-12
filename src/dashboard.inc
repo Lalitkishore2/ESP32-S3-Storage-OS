@@ -34,12 +34,12 @@ td:first-child{overflow-wrap:anywhere}.actions{white-space:nowrap}.actions butto
 </main>
 <script>
 const $=id=>document.getElementById(id);
-let current='/', mounted=false, busy=false, listed=false, otaState='disabled';
+let current='/', mounted=false, readOnly=false, station=false, busy=false, listed=false, otaState='disabled';
 const pathTo=name=>current==='/'?'/'+name:current+'/'+name;
 const url=(name,args={})=>{const query=new URLSearchParams(args).toString();return '/api/'+name+(query?'?'+query:'');};
 const mib=bytes=>(bytes/1048576).toFixed(1)+' MiB';
 function controls(){
-  for(const id of ['mkdir','eject','upload','file']) $(id).disabled=busy||!mounted;
+  for(const id of ['mkdir','eject','upload','file']) $(id).disabled=busy||!mounted||station||(readOnly&&id!=='eject');
   $('stage').disabled=busy||otaState==='ready_to_boot'; $('boot').disabled=busy||otaState!=='ready_to_boot';
   $('up').disabled=busy||current==='/'; $('refresh').disabled=busy;
   for(const button of $('rows').querySelectorAll('button')) button.disabled=busy;
@@ -68,7 +68,7 @@ async function list(folder){
       const link=document.createElement('a'); link.href=url('download',{path});
       link.download=item.name; link.textContent=item.name; name.append(link);
     }
-    actions.append(button('Move',()=>{const destination=prompt('New absolute path',path);
+    if(!readOnly&&!station) actions.append(button('Move',()=>{const destination=prompt('New absolute path',path);
       if(destination&&destination!==path) run(async()=>{await call('move',{path,destination},'POST');await list(current);});
     }),button('Delete',()=>{if(confirm('Delete '+path+' and any contents?'))
       run(async()=>{await call('delete',{path},'POST');await list(current);});
@@ -79,13 +79,16 @@ async function list(folder){
 }
 async function status(){
   const s=await(await call('stats')).json();
-  const transition=mounted!==s.mounted;
-  mounted=s.mounted; otaState=s.ota; $('firmware').hidden=otaState==='disabled';
-  $('state').textContent=mounted?(s.capacity?mib(s.free)+' free of '+mib(s.capacity):'USB mounted'):({
+  const transition=mounted!==s.mounted||readOnly!==s.readOnly;
+  readOnly=s.readOnly; station=s.station;
+  mounted=s.mounted; otaState=s.ota; $('firmware').hidden=station||otaState==='disabled';
+  $('state').textContent=mounted?(readOnly?'NTFS - Read only - '+mib(s.capacity):station?'FAT - Read only':s.capacity?mib(s.free)+' free of '+mib(s.capacity):'USB mounted'):({
     waiting:'Waiting for USB storage',ejected:'Drive ejected',disconnected:'USB disconnected',
+    device_not_ready:'USB adapter detected. Disk is not ready.',
     mount_failed:'Could not mount USB storage',fault:'USB host error',mounting:'Mounting USB storage'
   }[s.usbState]||'No USB volume mounted');
-  const metrics=[['Flash',mib(s.flash)],['Free internal heap',s.heap.toLocaleString()+' B'],
+  document.title=s.device+' | Storage Hub';
+  const metrics=[['Device',s.device],['Flash',mib(s.flash)],['Free internal heap',s.heap.toLocaleString()+' B'],
     ['Largest heap block',s.largestHeap.toLocaleString()+' B'],['Free PSRAM',mib(s.freePsram)+' of '+mib(s.psram)],
     ['Largest PSRAM block',mib(s.largestPsram)],['Cached / dirty pages',s.pages+' / '+s.dirty],
     ['Cache hits / misses',s.hits+' / '+s.misses],['Boot slot',s.slot],['Firmware update',s.ota],['Uptime',s.uptime+' s'],

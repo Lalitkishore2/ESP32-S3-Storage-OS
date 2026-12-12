@@ -1,3 +1,4 @@
+#include "ntfs_reader.h"
 #include "web_server.h"
 #include "config.h"
 #include "mm_manager.h"
@@ -28,6 +29,8 @@ constexpr size_t max_upload = 64 * 1024 * 1024;
 constexpr uint32_t max_transfer_ms = 180000;
 uint8_t admin_digest[32];
 char expected_host[16];
+bool station_session;
+bool public_read;
 uint32_t last_failed_auth;
 unsigned failed_auth;
 httpd_handle_t server;
@@ -48,12 +51,16 @@ esp_err_t reject(httpd_req_t* req, const char* status, const char* message) {
 }
 
 bool authorized(httpd_req_t* req) {
-    char host[24];
+    char host[40];
+    char local[40];
+    if (station_session) snprintf(local, sizeof(local), "%s.local", WiFi.getHostname());
     if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
-        strcmp(host, expected_host) != 0) {
-        reject(req, "403 Forbidden", "Open the hotspot IP directly.");
+        (station_session ? (strcasecmp(host, local) && WiFi.localIP().toString() != host)
+                         : strcmp(host, expected_host) != 0)) {
+        reject(req, "403 Forbidden", "Open the device IP directly.");
         return false;
     }
+    if (public_read && req->method == HTTP_GET) return true;
     const uint32_t now = millis();
     if (now - last_failed_auth >= 10000) failed_auth = 0;
     if (failed_auth >= 5) {
@@ -113,13 +120,13 @@ esp_err_t stats(httpd_req_t* req) {
     const esp_partition_t* running = esp_ota_get_running_partition();
     const uint64_t total = lock ? get_usb_total_bytes() : 0;
     const uint64_t free = lock ? get_usb_free_bytes() : 0;
-    char json[512];
+    char json[640];
     snprintf(json, sizeof(json),
-             "{\"mounted\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
+             "{\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
              ",\"flash\":%u,\"heap\":%u,\"largestHeap\":%u,\"psram\":%u,"
              "\"freePsram\":%u,\"largestPsram\":%u,\"pages\":%u,\"dirty\":%u,"
              "\"hits\":%u,\"misses\":%u,\"resetReason\":%d,\"uptime\":%lu,\"slot\":\"%s\",\"ota\":\"%s\"}",
-             is_usb_mounted() ? "true" : "false", usb_mount_state(), total, free,
+             station_session ? WiFi.getHostname() : WiFi.softAPSSID().c_str(), is_usb_mounted() ? "true" : "false", lock && usb_ntfs() ? "true" : "false", station_session ? "true" : "false", usb_mount_state(), total, free,
              ESP.getFlashChipSize(), ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
              ESP.getPsramSize(), ESP.getFreePsram(), ESP.getMaxAllocPsram(),
              cache.used_pages, cache.dirty_pages, cache.hits, cache.misses,
@@ -172,11 +179,29 @@ esp_err_t storage_failure(httpd_req_t* req, StorageStatus status) {
             return reject(req, "400 Bad Request", "Invalid file path.");
         case StorageStatus::Exists:
             return reject(req, "409 Conflict", "Destination already exists.");
+        case StorageStatus::ReadOnly:
+            return reject(req, "403 Forbidden", "NTFS is read-only.");
         case StorageStatus::DiskFull:
             return reject(req, "507 Insufficient Storage", "USB storage is full.");
         default:
             return reject(req, "500 Internal Server Error", "USB I/O failed.");
     }
+}
+
+esp_err_t send_entry(httpd_req_t* req, unsigned& count, const char* name, bool directory, uint64_t size) {
+    if (strlen(name) >= 256) return ESP_FAIL;
+    char row[256 * 6 + 96];
+    char* out = row;
+    if (count++) *out++ = ',';
+    out += sprintf(out, "{\"name\":\"");
+    for (const unsigned char* c = reinterpret_cast<const unsigned char*>(name); *c; ++c) {
+        if (*c == '"' || *c == '\\') *out++ = '\\';
+        if (*c < 32) out += sprintf(out, "\\u%04x", *c);
+        else *out++ = *c;
+    }
+    sprintf(out, "\",\"directory\":%s,\"size\":%" PRIu64 "}",
+            directory ? "true" : "false", size);
+    return httpd_resp_sendstr_chunk(req, row);
 }
 
 esp_err_t list_files(httpd_req_t* req) {
@@ -185,8 +210,9 @@ esp_err_t list_files(httpd_req_t* req) {
     if (!lock || !is_usb_mounted()) return reject(req, "503 Service Unavailable", "Storage unavailable.");
     char path[280];
     if (!user_path(req, "path", path, true)) return reject(req, "400 Bad Request", "Invalid path.");
-    DIR* dir = opendir(path);
-    if (!dir) return reject(req, "404 Not Found", "Could not open directory.");
+    auto reader = usb_ntfs();
+    DIR* dir = reader ? nullptr : opendir(path);
+    if (!reader && !dir) return reject(req, "404 Not Found", "Could not open directory.");
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
@@ -196,7 +222,19 @@ esp_err_t list_files(httpd_req_t* req) {
     unsigned count = 0;
     bool more = false;
     int read_error = 0;
-    while (result == ESP_OK && is_usb_mounted()) {
+    if (reader && result == ESP_OK) {
+        struct Listing { httpd_req_t* req; unsigned& count; bool& more; esp_err_t& result; };
+        Listing listing{req, count, more, result};
+        if (!reader->list(path + sizeof(VFS_MOUNT_PATH) - 1, [](const NtfsReader::Entry& e, void* ctx) {
+                auto& out = *static_cast<Listing*>(ctx);
+                if (!is_usb_mounted()) return false;
+                if (storage_reserved_name(e.name)) return true;
+                if (out.count == 256) { out.more = true; return false; }
+                out.result = send_entry(out.req, out.count, e.name, e.directory, e.size);
+                return out.result == ESP_OK;
+            }, &listing)) return ESP_FAIL;
+    }
+    while (dir && result == ESP_OK && is_usb_mounted()) {
         errno = 0;
         const dirent* ent = readdir(dir);
         if (!ent) { read_error = errno; break; }
@@ -209,20 +247,9 @@ esp_err_t list_files(httpd_req_t* req) {
             read_error = EIO;
             break;
         }
-        char row[sizeof(ent->d_name) * 6 + 96];
-        char* out = row;
-        if (count++) *out++ = ',';
-        out += sprintf(out, "{\"name\":\"");
-        for (const unsigned char* c = reinterpret_cast<const unsigned char*>(ent->d_name); *c; ++c) {
-            if (*c == '"' || *c == '\\') *out++ = '\\';
-            if (*c < 32) out += sprintf(out, "\\u%04x", *c);
-            else *out++ = *c;
-        }
-        sprintf(out, "\",\"directory\":%s,\"size\":%" PRIu64 "}",
-                S_ISDIR(st.st_mode) ? "true" : "false", static_cast<uint64_t>(st.st_size));
-        result = httpd_resp_sendstr_chunk(req, row);
+        result = send_entry(req, count, ent->d_name, S_ISDIR(st.st_mode), st.st_size);
     }
-    if (closedir(dir) != 0 || read_error || !is_usb_mounted() || result != ESP_OK) return ESP_FAIL;
+    if ((dir && closedir(dir) != 0) || read_error || !is_usb_mounted() || result != ESP_OK) return ESP_FAIL;
     if (httpd_resp_sendstr_chunk(req, more ? "],\"truncated\":true}" : "],\"truncated\":false}") != ESP_OK) {
         return ESP_FAIL;
     }
@@ -324,6 +351,7 @@ esp_err_t change_file(httpd_req_t* req) {
     if (req->content_len) return reject(req, "400 Bad Request", "Unexpected request body.");
     UsbStorageLock lock;
     if (!lock || !is_usb_mounted()) return reject(req, "503 Service Unavailable", "Storage unavailable.");
+    if (usb_ntfs()) return storage_failure(req, StorageStatus::ReadOnly);
     char path[280];
     if (!user_path(req, "path", path)) return reject(req, "400 Bad Request", "Invalid path.");
     bool success;
@@ -353,7 +381,7 @@ esp_err_t eject(httpd_req_t* req) {
 }
 }
 
-bool web_server_init(const char* admin_password) {
+bool web_server_init(const char* admin_password, bool station) {
     char plain[71];
     int length = snprintf(plain, sizeof(plain), "admin:%s", admin_password);
     size_t encoded = 0;
@@ -369,7 +397,9 @@ bool web_server_init(const char* admin_password) {
         : -1;
     mbedtls_platform_zeroize(authorization, sizeof(authorization));
     if (hashed != 0) return false;
-    strlcpy(expected_host, WiFi.softAPIP().toString().c_str(), sizeof(expected_host));
+    station_session = station;
+    public_read = station && !*admin_password;
+    strlcpy(expected_host, (station ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(), sizeof(expected_host));
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = HTTP_PORT;
@@ -397,6 +427,7 @@ bool web_server_init(const char* admin_password) {
         }, nullptr},
     };
     for (const auto& route : routes) {
+        if (station && route.method != HTTP_GET) continue;
         if (!ota_updates_enabled() && !strncmp(route.uri, "/api/firmware", 13)) continue;
         if (httpd_register_uri_handler(server, &route) != ESP_OK) {
             httpd_stop(server);

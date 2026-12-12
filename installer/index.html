@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Storage Hub · USB installer</title>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body>
+<header><strong><span class="logo">▤</span> Storage Hub</strong><small>ESP32-S3 &nbsp; / &nbsp; N16R8</small></header>
+<main>
+<aside>
+<p class="eyebrow">USB INSTALLER</p>
+<h1>Set up your <br>Storage Hub.</h1>
+<p>Use desktop Chrome or Edge. Connect the port marked <b>UART</b> with a USB data cable. Unplug external storage and close any serial monitors.</p>
+<!-- BOARD -->
+<p class="hint"><a href="https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html" target="_blank" rel="noopener noreferrer">ESP32-S3-DevKitC-1 v1.1</a> shown. Port positions vary. Follow your board’s UART label.</p>
+<p class="hint">If no port appears, try a different cable. Some USB bridges need an operating-system driver.</p>
+</aside>
+<section>
+<div class="tabs"><button id="installTab" aria-pressed="true">1 &nbsp; Install</button><button id="wifiTab" aria-pressed="false">2 &nbsp; Wi-Fi setup</button></div>
+<div id="install">
+<h2>Flash firmware</h2>
+<p>For boards with 16 MB flash and 8 MB octal PSRAM. Select the USB port of the board you want to install.</p>
+<div class="build"><b>Storage Hub</b><code id="version"></code></div>
+<label class="check"><input type="checkbox" id="consent">I have backed up my code. Flashing replaces the current program and partition layout. Settings and old data may remain.</label>
+<button class="primary" id="flash" disabled>Choose USB port &amp; install</button>
+</div>
+<form id="wifi" hidden autocomplete="off">
+<h2>Join a Wi-Fi network</h2>
+<p>Use a trusted 2.4 GHz network. Settings go directly to the selected board over USB and persist after restart.</p>
+<label>Network name<input id="ssid" required maxlength="32" autocomplete="off"></label>
+<div class="secret"><label for="key">Wi-Fi password</label>
+<div><input id="key" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="key" aria-label="Show wi-fi password">Show</button></div></div>
+<div class="secret"><label for="keyAgain">Re-enter Wi-Fi password</label>
+<div><input id="keyAgain" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="keyAgain" aria-label="Show re-enter wi-fi password">Show</button></div></div>
+<p class="hint">Leave both Wi-Fi fields blank only for an open network. Protected networks require 8–63 bytes.</p>
+<div class="secret"><label for="admin">New dashboard password</label>
+<div><input id="admin" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="admin" aria-label="Show new dashboard password">Show</button></div></div>
+<div class="secret"><label for="adminAgain">Re-enter dashboard password</label>
+<div><input id="adminAgain" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="adminAgain" aria-label="Show re-enter dashboard password">Show</button></div></div>
+<p class="hint">Use a unique password up to 63 bytes and sign in as <b>admin</b>. Leave both dashboard fields blank to turn off login. Anyone on the network who can reach the board can then browse and download files. HTTP traffic is unencrypted.</p>
+<button class="primary" id="save">Save to board &amp; restart</button>
+<button type="button" id="status">Find dashboard over USB</button>
+</form>
+<div class="feedback" role="status"><progress id="progress" max="100" value="0" hidden></progress>
+<div id="message">Ready to connect</div><a hidden id="open" target="_blank" rel="noopener noreferrer">Open dashboard ↗</a></div>
+</section>
+</main>
+</body></html>

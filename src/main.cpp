@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include <cstring>
 #include <esp_flash.h>
 #include <esp32s3/spiram.h>
@@ -20,6 +21,18 @@ struct Credentials {
 
 Credentials credentials{};
 bool web_started;
+char hostname[24];
+struct Station {
+    char ssid[33];
+    char key[64];
+    char admin[64];
+};
+Station station{};
+bool station_mode;
+uint32_t last_attempt;
+IPAddress announced;
+
+
 
 bool valid_password(const char* value) {
     const size_t length = strnlen(value, 64);
@@ -37,9 +50,7 @@ bool valid_credentials(const Credentials& value) {
 
 bool start_network() {
     if (!valid_credentials(credentials)) return false;
-    char ssid[24];
-    snprintf(ssid, sizeof(ssid), "Storage-%06lX",
-             static_cast<unsigned long>(ESP.getEfuseMac() & 0xffffff));
+    const char* ssid = hostname;
     if (!WiFi.mode(WIFI_AP) || !WiFi.softAP(ssid, credentials.hotspot, AP_CHANNEL, false, 2)) {
         WiFi.mode(WIFI_OFF);
         Serial.println("[NET] Could not start hotspot.");
@@ -55,8 +66,61 @@ bool start_network() {
     return true;
 }
 
+bool valid_station(const Station& value) {
+    const auto n = strnlen(value.key, sizeof(value.key));
+    const size_t admin = strnlen(value.admin, sizeof(value.admin));
+    return value.ssid[0] && strnlen(value.ssid, sizeof(value.ssid)) <= 32 &&
+           (n == 0 || (n >= 8 && n <= 63)) && admin <= 63 &&
+           !strpbrk(value.admin, "\t\r\n");
+}
+
+void report_station() {
+    Serial.printf("[NET] %s.local http://%s/\n", hostname, WiFi.localIP().toString().c_str());
+}
+
+void poll_station() {
+    if (WiFi.status() != WL_CONNECTED || !uint32_t(WiFi.localIP())) {
+        announced = IPAddress();
+        if (millis() - last_attempt >= 20000) {
+            last_attempt = millis();
+            WiFi.reconnect();
+        }
+        return;
+    }
+    if (!web_started) web_started = web_server_init(station.admin, true);
+    if (web_started && announced != WiFi.localIP()) {
+        announced = WiFi.localIP();
+        static bool mdns_started;
+        if (mdns_started) MDNS.end();
+        mdns_started = MDNS.begin(hostname);
+        if (mdns_started) MDNS.addService("http", "tcp", 80);
+        report_station();
+    }
+}
+
+bool save_station(char* ssid, bool public_read) {
+    char* key = strchr(ssid, '\t');
+    if (!key) return false;
+    *key++ = 0;
+    char* admin = strchr(key, '\t');
+    if (!admin) return false;
+    *admin++ = 0;
+    // An incomplete password-bearing STA command must never disable login.
+    if (public_read != (*admin == 0)) return false;
+    if (strlen(ssid) > 32 || strlen(key) > 63 || strlen(admin) > 63) return false;
+    Station next{};
+    strcpy(next.ssid, ssid);
+    strcpy(next.key, key);
+    strcpy(next.admin, admin);
+    Preferences prefs;
+    bool saved = valid_station(next) && prefs.begin("storage-auth") &&
+                 prefs.putBytes("station", &next, sizeof(next)) == sizeof(next);
+    mbedtls_platform_zeroize(&next, sizeof(next));
+    return saved;
+}
+
 void poll_provisioning() {
-    static char line[128];
+    static char line[176];
     static size_t length;
     static bool overflow;
     while (Serial.available()) {
@@ -70,7 +134,21 @@ void poll_provisioning() {
 
         line[length] = 0;
         char* separator = static_cast<char*>(memchr(line, ' ', length));
-        if (!overflow && separator && !memchr(line, 0, length)) {
+        const bool complete = !overflow && !memchr(line, 0, length);
+        if (complete && !strcmp(line, "STATUS")) {
+            if (station_mode && web_started && WiFi.isConnected()) report_station();
+            else Serial.printf("[NET] %s %s\n", hostname, station_mode ? "connecting" : "setup");
+        } else if (complete && (!strncmp(line, "STA\t", 4) || !strncmp(line, "PUBLIC\t", 7))) {
+            const bool public_read = line[0] == 'P';
+            UsbStorageLock lock;
+            if (!lock || (is_usb_mounted() && !usb_eject())) {
+                Serial.println("[NET] USB busy. Try again.");
+            } else if (save_station(line + (public_read ? 7 : 4), public_read)) {
+                Serial.println("[NET] Settings saved. Restarting.");
+                Serial.flush();
+                ESP.restart();
+            } else Serial.println("[NET] Invalid settings or NVS error.");
+        } else if (!station_mode && !web_started && complete && separator && !strchr(line, '\t')) {
             *separator = 0;
             Credentials candidate{};
             strlcpy(candidate.hotspot, line, sizeof(candidate.hotspot));
@@ -90,8 +168,7 @@ void poll_provisioning() {
         mbedtls_platform_zeroize(line, sizeof(line));
         length = 0;
         overflow = false;
-        if (web_started) return;
-        Serial.println("[NET] Provisioning incomplete. Enter two distinct 16-63 character passwords.");
+        return;
     }
 }
 }
@@ -108,25 +185,48 @@ void setup() {
     const bool storage_ready = StorageHubApp::begin();
     if (!storage_ready) Serial.println("[SYS] USB host or page cache initialization failed.");
 
+    uint8_t mac[6]{};
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    snprintf(hostname, sizeof(hostname), "hub-%02x%02x%02x%02x%02x%02x",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    WiFi.setHostname(hostname);
     Preferences prefs;
-    if (prefs.begin("storage-auth", true) &&
+    const bool stored = prefs.begin("storage-auth", true);
+    if (stored && prefs.getBytesLength("station") == sizeof(station) &&
+        prefs.getBytes("station", &station, sizeof(station)) == sizeof(station)) {
+        station_mode = valid_station(station);
+    }
+    if (stored && !station_mode &&
         prefs.getBytesLength("credentials") == sizeof(credentials)) {
         if (prefs.getBytes("credentials", &credentials, sizeof(credentials)) != sizeof(credentials)) {
             credentials = {};
         }
     }
     prefs.end();
-    web_started = start_network();
+    if (station_mode) {
+        WiFi.mode(WIFI_STA);
+        WiFi.setAutoReconnect(true);
+        WiFi.begin(station.ssid, *station.key ? station.key : nullptr);
+        last_attempt = millis();
+        Serial.printf("[NET] %s connecting\n", hostname);
+        while (!web_started && millis() - last_attempt < 12000) {
+            poll_station();
+            delay(100);
+        }
+    } else {
+        web_started = start_network();
+    }
     ota_confirm_boot(storage_ready && web_started &&
                      flash_result == ESP_OK && flash_size == 16 * 1024 * 1024 &&
                      psram_size == 8 * 1024 * 1024);
-    if (!web_started) {
+    if (!station_mode && !web_started) {
         Serial.println("[NET] Over UART, send hotspot-password SPACE admin-password then Enter.");
     }
 }
 
 void loop() {
-    if (!web_started) poll_provisioning();
+    poll_provisioning();
+    if (station_mode) poll_station();
 
     StorageHubApp::poll();
     delay(2);
