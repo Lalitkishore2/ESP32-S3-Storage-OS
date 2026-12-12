@@ -30,10 +30,13 @@ for (const file of ['esptool-js/LICENSE', '@noble/hashes/LICENSE', 'pako/LICENSE
   notices.push(file + '\n' + await readFile(join('node_modules',file), 'utf8'));
 }
 const licenses = notices.join('\n\n').replaceAll('&','&amp;').replaceAll('<','&lt;');
-const board = await readFile('board.svg', 'utf8');
+// Include the reference photos in the offline installer without third-party requests.
+const photo = async side => 'data:image/jpeg;base64,' +
+  (await readFile('n16r8-' + side + '.jpg')).toString('base64');
 const page = (await readFile('index.html', 'utf8'))
-  .replace('<!-- BOARD -->', () => board)
-  .replace("default-src 'self'; connect-src 'self';", "default-src 'none'; script-src " + hash(js) + "; style-src " + hash(css) + ";")
+  .replace('n16r8-front.jpg', await photo('front'))
+  .replace('n16r8-back.jpg', await photo('back'))
+  .replace("default-src 'self'; connect-src 'self';", "default-src 'none'; img-src data:; script-src " + hash(js) + "; style-src " + hash(css) + ";")
   .replace('<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>', () => '<style>' + css + '</style>')
   .replace('</main>', () => '</main><details><summary>Third-party licenses</summary><pre>' + licenses + '</pre></details>')
   .replace('</body>', () => '<script>' + js + '</script></body>');

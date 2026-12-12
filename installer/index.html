@@ -13,10 +13,27 @@
 <aside>
 <p class="eyebrow">USB INSTALLER</p>
 <h1>Set up your <br>Storage Hub.</h1>
-<p>Use desktop Chrome or Edge. Connect a USB-C data cable to <b>COM</b> or <b>UART</b>. Leave the native USB-C port empty. Unplug external storage and close any serial monitors.</p>
-<!-- BOARD -->
-<p class="hint">Use COM / UART for programming and board power. After setup, connect storage to USB through an OTG adapter. Port positions vary, so follow the labels.</p>
-<p class="hint">If no port appears, try a different cable. Some USB bridges need an operating-system driver.</p>
+<p>Use desktop Chrome or Edge. Unplug external storage and connect a USB-C data cable to <b>COM</b>. Close any serial monitors.</p>
+<figure class="board">
+  <div class="photos">
+    <div>
+      <b>Front</b>
+      <img src="n16r8-front.jpg" alt="ESP32-S3 N16R8, antenna up and metal shield facing you. Native USB on the left, COM on the right.">
+      <div class="ports"><span>USB</span><span class="com">COM</span></div>
+    </div>
+    <div>
+      <b>Back</b>
+      <img src="n16r8-back.jpg" alt="Reverse side with antenna up. The printed labels read COM on the left and USB on the right.">
+      <div class="ports"><span class="com">COM</span><span>USB</span></div>
+    </div>
+  </div>
+  <figcaption>Photos of the dual USB-C N16R8 from <a href="https://www.nznelectronics.co.nz/products/esp32-s3-devkitc-n16r8-dev-board" target="_blank" rel="noopener noreferrer">NZN Electronics</a></figcaption>
+</figure>
+<dl class="connections">
+  <dt>COM</dt><dd>Flash, serial monitor and board power. The CH343P bridge handles serial data.</dd>
+  <dt>USB</dt><dd>Native USB for storage. Connect an OTG adapter after setup.</dd>
+</dl>
+<p class="hint">Check the labels on the back of your board. Port positions vary. If COM is missing from the browser, check your cable and USB serial driver.</p>
 </aside>
 <section>
 <div class="tabs"><button id="installTab" aria-pressed="true">1 &nbsp; Install</button><button id="wifiTab" aria-pressed="false">2 &nbsp; Wi-Fi setup</button></div>
