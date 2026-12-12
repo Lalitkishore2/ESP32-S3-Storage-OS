@@ -10,6 +10,11 @@
 #include <string.h>
 #ifdef ESP_PLATFORM
 #include "esp_vfs.h"
+#ifdef HUB_IMAGE_TEST
+#define VOLUME_ROOT "/img"
+#else
+#define VOLUME_ROOT "/usb"
+#endif
 #endif
 #include <ext4.h>
 #include "ex/ff.h"
@@ -267,7 +272,7 @@ bool volume_end(void) {
         ext4_device_unregister("usb");
     } else if (f_mount(NULL,"",0)!=FR_OK) ok=false;
 #ifdef ESP_PLATFORM
-    if (esp_vfs_unregister("/usb")!=ESP_OK) ok=false;
+    if (esp_vfs_unregister(VOLUME_ROOT)!=ESP_OK) ok=false;
 #endif
     active=writable=false;
     return ok;
@@ -296,7 +301,7 @@ bool volume_begin(bool ext,bool rw,uint32_t sectors,volume_io fn) {
         .fsync=vsync,.lseek=vseek,.stat=vstat,.opendir=vopendir,.readdir=vnext,
         .closedir=vend,.mkdir=vmkdir,.unlink=vremove,.rmdir=vrmdir,.rename=vrename
     };
-    if (esp_vfs_register("/usb",&ops,NULL)!=ESP_OK) {
+    if (esp_vfs_register(VOLUME_ROOT,&ops,NULL)!=ESP_OK) {
         if (ext) { ext4_umount("/"); ext4_device_unregister("usb"); }
         else f_mount(NULL,"",0);
         return false;

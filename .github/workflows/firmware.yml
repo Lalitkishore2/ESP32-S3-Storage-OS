@@ -23,7 +23,7 @@ jobs:
         run: |
           python -m pip install platformio==6.2.0
           sudo apt-get update
-          sudo apt-get install -y cppcheck ntfs-3g exfatprogs e2fsprogs
+          sudo apt-get install -y cppcheck ntfs-3g exfatprogs e2fsprogs dosfstools
       - name: Check firmware source and dashboard
         run: |
           python scripts/check_credentials.py
@@ -38,6 +38,10 @@ jobs:
         run: python scripts/test_ntfs.py
       - name: Build both firmware profiles
         run: pio run -e esp32-s3-devkitc-1 -e usb-inspect
+      - name: Compile the separate USB image diagnostic
+        run: |
+          python scripts/make_test_images.py
+          pio run -e usb-images
       - name: Build ordinary Arduino project in integrated mode
         run: python scripts/import_project.py test/platformio/SerialEcho
       - name: Validate partition layout and application images

@@ -25,4 +25,21 @@ $py = "$HOME/.platformio/penv/Scripts/python.exe"
 & $py scripts/hardware_smoke.py --samples 5 --mib 8 --hours 1
 ```
 
-Each run creates its own HUBTEST directory on the USB drive and removes its test data on completion. The script prompts for the admin password. It reports round-trip byte verification, latency distribution and throughput over Wi-Fi and USB combined. Use the 24- and 72-hour durations only on a disposable endurance drive. The validation report records the short-run throughput samples.
+Each run creates a random test directory and removes its files on success. The script prompts for the dashboard password. It reports round-trip byte verification, latency and throughput over Wi-Fi and USB combined. Use the 24- and 72-hour durations only on a disposable endurance drive.
+
+On a trusted shared network, check the board and test stick in the dashboard. Send `WRITE ON` over UART, then run the following with your own board IP, login and USB ID. Send `WRITE OFF` after the test, including on failure.
+
+```powershell
+& $py scripts/hardware_smoke.py --host 192.168.1.50 --user lab --usb-id 090c:1000 --format FAT32 --samples 1
+```
+
+## Test multiple filesystems on one FAT32 stick
+
+The separate `usb-images` application runs without Wi-Fi. It writes one new 4 MiB file at a time on a backed-up FAT32 stick. The ESP32 runs the filesystem drivers against those files. The test cannot validate physical partition selection, power loss or hard disk startup.
+
+1. Record the USB ID and exact device byte count from the dashboard stats. Eject the stick. Keep a copy of the current app0 firmware and confirm the board boots app0 with the N16R8 layout before proceeding.
+2. In Linux or WSL with dosfstools, exfatprogs, e2fsprogs and ntfs-3g installed, run `python3 scripts/make_test_images.py` in the repository. The generator formats temporary regular files only.
+3. Build with `pio run -e usb-images`. This developer build temporarily replaces app0. On the matching layout, write only `.pio/build/usb-images/firmware.bin` at `0x10000` using esptool. Leave the bootloader, partition table, NVS and app1 intact.
+4. Connect the FAT32 test stick with more than 8 MiB free. At 115200 baud send `TEST 090c:1000 32212254720`, substituting your stick's lowercase ID and byte count. Other drives can share these identifiers, so physically verify the stick first.
+5. Wait for `ALL PASS`, send `EJECT` and wait for `EJECTED`. If interrupted, inspect the printed scratch filename before removing any leftover file.
+6. Restore the saved app0 binary at the same offset and verify the dashboard and drive contents. Never distribute this test application as Storage OS.

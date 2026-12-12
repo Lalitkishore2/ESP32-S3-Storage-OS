@@ -155,7 +155,12 @@ static void describe_layout(const uint8_t* b, uint32_t sectors) {
                  len ? ", " : "MBR ", unsigned(b[i+4]), (unsigned long)start, (unsigned long)count);
     }
 }
-StorageSpecs usb_specs() { return is_usb_mounted() ? specs : StorageSpecs{}; }
+static void refresh_capacity();
+StorageSpecs usb_specs() {
+    // FatFs identifies the variant and cluster geometry on its first capacity query.
+    if (is_usb_mounted() && !specs.format) refresh_capacity();
+    return is_usb_mounted() ? specs : StorageSpecs{};
+}
 
 // Treat USB descriptors as untrusted. Keep dashboard JSON and the UART ASCII-safe.
 static void descriptor(char (&out)[49], const wchar_t (&in)[MSC_STR_DESC_SIZE]) {

@@ -1,5 +1,18 @@
 # Validation results
 
+## 12 December 2026 · COM6 USB filesystem tests
+
+The 32 GB USB stick (090c:1000, 512-byte sectors) kept its FAT32 partition throughout. [Repeat the tests](HARDWARE_TESTS.md#test-multiple-filesystems-on-one-fat32-stick).
+
+| Filesystem | Test medium | Result |
+| --- | --- | --- |
+| FAT32 | Physical stick, authenticated dashboard and API | Passed upload and byte comparison for 0, 1, 511, 512, 513, 16383, 16384, 16385 and 1048579 bytes. A separate 1 MiB round trip passed conflict rejection, rename, list and delete. Disabled writes and stale generations were rejected. |
+| FAT12 and FAT16 | Separate 4 MiB files on the stick | Both passed ESP-IDF FatFs create, write, sync, rename, remount, 16 KiB comparison and removal. |
+| exFAT and journal-free ext4 | Separate 4 MiB files on the stick | Both blocked read-only creation and passed write, sync, rename, remount, 16 KiB comparison and removal. Independent desktop images also passed fsck.exfat and e2fsck. |
+| NTFS | 4 MiB file on the stick | The ESP32 mounted the image and read the expected ten bytes from hello.txt. The driver has no write interface. |
+
+The diagnostic deleted its temporary files and ejected the stick. The original SerialEcho app0 image was restored with flash hash verification. No hard disks were involved. These results do not establish compatibility with every physical partition layout or every filesystem feature.
+
 ## 12 December 2026 · Three-mode verification
 
 Test hardware comprised two ESP32-S3 N16R8 boards on shared Wi-Fi. Both used the imported SerialEcho build in slot 0 and the already approved USB Inspect example in slot 1. The current USB Inspect source was also compiled and image-validated separately.
