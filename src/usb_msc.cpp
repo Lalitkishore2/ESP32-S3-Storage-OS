@@ -27,6 +27,18 @@ static bool s_capacity_valid;
 static bool s_initialized;
 static NtfsReader s_reader;
 static bool s_ntfs;
+static StorageSpecs specs{};
+StorageSpecs usb_specs() { return is_usb_mounted() ? specs : StorageSpecs{}; }
+
+// Treat USB descriptors as untrusted. Keep dashboard JSON and the UART ASCII-safe.
+static void descriptor(char (&out)[49], const wchar_t (&in)[MSC_STR_DESC_SIZE]) {
+    size_t n = 0;
+    while (n < sizeof(out)-1 && n < MSC_STR_DESC_SIZE && in[n]) {
+        const auto c = in[n];
+        out[n++] = c >= 32 && c <= 126 && c != '"' && c != '\\' ? static_cast<char>(c) : '?';
+    }
+    out[n] = 0;
+}
 NtfsReader* usb_ntfs() { return s_ntfs ? &s_reader : nullptr; }
 
 UsbStorageLock::UsbStorageLock()
@@ -69,6 +81,7 @@ static bool release_device() {
     s_mounted_device.store(nullptr);
     s_capacity_valid = false;
     s_ntfs = false;
+    specs = {};
     s_total = s_free = 0;
     if (s_vfs) {
         auto vfs = s_vfs;
@@ -151,12 +164,21 @@ static void mount_device(uint8_t address) {
     // usb-host-msc 1.1.4 reports READ CAPACITY(10)'s last LBA as sector_count.
     // UINT32_MAX requires READ CAPACITY(16), unavailable in this driver.
     const uint32_t sectors = info.sector_count == UINT32_MAX ? 0 : info.sector_count + 1;
+    specs.device_bytes = uint64_t(sectors) * info.sector_size;
+    specs.sector_bytes = info.sector_size;
+    specs.vendor = info.idVendor;
+    specs.product = info.idProduct;
+    descriptor(specs.manufacturer, info.iManufacturer);
+    descriptor(specs.model, info.iProduct);
     const auto probe = s_reader.mount([](uint32_t sector, void* data) {
         return msc_host_read_sector(s_device, sector, data, 512) == ESP_OK;
     }, sectors);
     if (probe == NtfsReader::Probe::Ntfs) {
         s_ntfs = true;
         s_total = s_reader.capacity();
+        specs.format = "NTFS";
+        specs.cluster_bytes = s_reader.cluster_bytes();
+        specs.start_sector = s_reader.start_sector();
     } else if (probe == NtfsReader::Probe::FatCandidate) {
         const esp_vfs_fat_mount_config_t config = {false, MAX_OPEN_FILES, 0};
         err = msc_host_vfs_register(s_device, VFS_MOUNT_PATH, &config, &s_vfs);
@@ -273,6 +295,10 @@ static void refresh_capacity() {
     // allocates the first free FatFS drive number.
     if (f_getfree("0:", &free_clusters, &fs) == FR_OK && fs && fs->n_fatent >= 2) {
         const uint64_t cluster_bytes = static_cast<uint64_t>(fs->csize) * 512;
+        specs.format = fs->fs_type == FS_FAT12 ? "FAT12" : fs->fs_type == FS_FAT16 ? "FAT16" :
+                       fs->fs_type == FS_FAT32 ? "FAT32" : fs->fs_type == FS_EXFAT ? "exFAT" : "Unknown";
+        specs.cluster_bytes = cluster_bytes;
+        specs.start_sector = fs->volbase;
         s_total = (fs->n_fatent - 2) * cluster_bytes;
         s_free = free_clusters * cluster_bytes;
         s_capacity_tick = now;

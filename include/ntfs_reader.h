@@ -17,6 +17,8 @@ public:
     bool list(const char* path, Visit visit, void* context);
     bool open(const char* path, uint64_t& size);
     bool read(uint64_t offset, void* data, size_t length);
+    uint32_t start_sector() const { return base_; }
+    uint32_t cluster_bytes() const { return cluster_; }
     uint64_t capacity() const { return bytes_; }
 
 private:

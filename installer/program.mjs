@@ -21,3 +21,10 @@ export async function validateProgram(data) {
     throw Error('Application integrity check failed.');
   return digest;
 }
+
+export async function validateIntegrated(data) {
+  await validateProgram(data);
+  // A format marker prevents accidental selection. It is not a signature.
+  if (!new TextDecoder('latin1').decode(data).includes('STORAGE_OS_INTEGRATED_V1:'))
+    throw Error('Expected a combined Storage OS image. Use Programs for a standalone binary.');
+}

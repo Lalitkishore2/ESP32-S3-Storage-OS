@@ -30,4 +30,13 @@ uint64_t get_usb_total_bytes();
 uint64_t get_usb_free_bytes();
 void invalidate_usb_capacity();
 
+struct StorageSpecs {
+    uint64_t device_bytes;
+    uint32_t sector_bytes, cluster_bytes, start_sector;
+    uint16_t vendor, product;
+    char manufacturer[49], model[49];
+    const char* format;
+};
+// Call while holding the storage lifecycle lock.
+StorageSpecs usb_specs();
 #endif

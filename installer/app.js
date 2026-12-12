@@ -1,4 +1,4 @@
-import { validateProgram } from './program.mjs';
+import { validateProgram, validateIntegrated } from './program.mjs';
 import { ESPLoader, Transport } from 'esptool-js';
 import { md5 } from '@noble/hashes/legacy';
 import { bytesToHex } from '@noble/hashes/utils';
@@ -51,7 +51,14 @@ function preview() {
 $('user').oninput = $('directory').onchange = preview;
 preview();
 $('consent').onchange = controls;
-$('version').textContent = images.at(-1).sha256.slice(0, 12);
+function displayImage() {
+  const custom = $('integrated').files[0];
+  $('version').textContent = custom ? custom.name : images.at(-1).sha256.slice(0,12);
+  $('consent').checked = false;
+  controls();
+}
+$('integrated').onchange = displayImage;
+displayImage();
 controls();
 if (!supported) message('Open this page over HTTPS or localhost in desktop Chrome or Edge with Web Serial enabled.', true);
 window.addEventListener('beforeunload', event => {
@@ -100,6 +107,13 @@ async function install(mode = 'install') {
   message('Checking firmware files…');
   const program = mode === 'launch' ? await programImage() : null;
   const bundle = await Promise.all(images.map(loadImage));
+  const custom = $('integrated').files[0];
+  if (custom) {
+    if (custom.size > 0x400000) throw Error('The integrated image exceeds 4 MiB.');
+    const data = new Uint8Array(await custom.arrayBuffer());
+    await validateIntegrated(data);
+    bundle[3] = {data,address:0x10000,name:custom.name};
+  }
   let fileArray = bundle;
   let installedAddress;
   const transport = new Transport(port);
@@ -126,7 +140,7 @@ async function install(mode = 'install') {
     const prompt = program ? 'Replace slot 1 on ' + mac + ' and start ' + program.name +
       '?\\nOnly continue with a trusted program. It can erase Storage OS and access all data.' :
       'Select Storage OS on ' + mac + '? This resets OTA boot selection.';
-    if (!confirm(!full ? prompt : 'Flash ESP32-S3 ' + mac + '?\n\nThis will overwrite the existing program, bootloader and partition table. Your current code will stop running. Back up anything you need first.\n\nThis does not securely erase all stored data. Continue?')) {
+    if (!confirm(!full ? prompt : 'Flash ESP32-S3 ' + mac + '?' + (custom ? '\nIntegrated image: '+custom.name+'\nIt has full access to settings and drives.' : '') + '\n\nThis will overwrite the existing program, bootloader and partition table. Your current code will stop running. Back up anything you need first.\n\nThis does not securely erase all stored data. Continue?')) {
       message('Installation cancelled. No flash written.');
       return;
     }

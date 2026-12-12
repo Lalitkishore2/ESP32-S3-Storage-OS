@@ -250,12 +250,18 @@ esp_err_t stats(httpd_req_t* req) {
     const esp_partition_t* running = esp_ota_get_running_partition();
     const uint64_t total = lock ? get_usb_total_bytes() : 0;
     const uint64_t free = lock ? get_usb_free_bytes() : 0;
-    char json[1024];
-    snprintf(json, sizeof(json),
-             "{\"generation\":%u,\"writable\":%s,\"guest\":%s,\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
+    const auto drive = lock ? usb_specs() : StorageSpecs{};
+    char json[1536];
+    const int length = snprintf(json, sizeof(json),
+             "{\"format\":\"%s\",\"manufacturer\":\"%s\",\"model\":\"%s\",\"usbId\":\"%04x:%04x\","
+             "\"deviceBytes\":%" PRIu64 ",\"sectorBytes\":%u,\"clusterBytes\":%u,\"startSector\":%u,"
+             "\"generation\":%u,\"writable\":%s,\"guest\":%s,\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
              ",\"flash\":%u,\"heap\":%u,\"largestHeap\":%u,\"psram\":%u,"
              "\"freePsram\":%u,\"largestPsram\":%u,\"pages\":%u,\"dirty\":%u,"
              "\"hits\":%u,\"misses\":%u,\"resetReason\":%d,\"uptime\":%lu,\"slot\":\"%s\",\"ota\":\"%s\"}",
+             drive.format ? drive.format : "Unknown", drive.manufacturer, drive.model,
+             unsigned(drive.vendor), unsigned(drive.product), drive.device_bytes,
+             unsigned(drive.sector_bytes), unsigned(drive.cluster_bytes), unsigned(drive.start_sector),
              unsigned(usb_media_generation()), lock && is_usb_mounted() && !usb_ntfs() && !public_read &&
              (!station_session || project_can_write()) ? "true" : "false",
              public_read ? "true" : "false", account, (station_session ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
@@ -264,6 +270,8 @@ esp_err_t stats(httpd_req_t* req) {
              ESP.getPsramSize(), ESP.getFreePsram(), ESP.getMaxAllocPsram(),
              cache.used_pages, cache.dirty_pages, cache.hits, cache.misses,
              static_cast<int>(esp_reset_reason()), millis() / 1000, running ? running->label : "", ota_status());
+    if (length < 0 || size_t(length) >= sizeof(json))
+        return reject(req, "500 Internal Server Error", "Telemetry unavailable.");
     return reply(req, "200 OK", json, "application/json");
 }
 
@@ -543,9 +551,25 @@ esp_err_t mode_info(httpd_req_t* req) {
 esp_err_t mode_control(httpd_req_t* req) {
     if (!authorized(req)) return ESP_FAIL;
     char action[280], value[280];
-    if (req->content_len || !request_path(req, "action", action))
+    if (!request_path(req, "action", action))
         return reject(req, "400 Bad Request", "Expected a project action.");
     bool ok = false;
+    if (!strcmp(action, "input")) {
+        char line[121];
+        if (!req->content_len || req->content_len >= sizeof(line))
+            return reject(req, "400 Bad Request", "Enter 1 to 120 bytes.");
+        size_t n = 0;
+        while (n < req->content_len) {
+            int got = httpd_req_recv(req, line+n, req->content_len-n);
+            if (got <= 0) return ESP_FAIL;
+            n += got;
+        }
+        line[n] = 0;
+        if (strlen(line) != n || strpbrk(line, "\r\n") || !project_input(line))
+            return reject(req, "409 Conflict", "Terminal unavailable or input queue full.");
+        return reply(req, "200 OK", "Queued.");
+    }
+    if (req->content_len) return reject(req, "400 Bad Request", "Unexpected body.");
     if (!strcmp(action, "start")) ok = project_start(nullptr);
     else if (!strcmp(action, "profile") && request_path(req, "name", value)) ok = project_start(value);
     else if (!strcmp(action, "stop")) ok = project_stop();
@@ -580,7 +604,7 @@ async function poll(){
   if(!r.ok)throw Error('Sign in on the dashboard using this same hostname.');
   const p=await r.json();
   el('name').textContent=p.name||'Storage mode';
-  el('detail').textContent=p.mode==='integrated'?'Core 1 · GPIO '+p.pin+' · '+p.period+' ms · '+p.ticks+' samples':p.mode;
+  el('detail').textContent=p.mode==='integrated'&&p.sketch?'Core 1 · '+p.ticks+' loops':p.mode==='integrated'?'Core 1 · GPIO '+p.pin+' · '+p.period+' ms · '+p.ticks+' samples':p.mode;
   el('log').textContent=p.log;
  }catch(e){el('name').textContent='Live project';el('log').textContent='';el('detail').textContent=e.message;}
  setTimeout(poll,2000);

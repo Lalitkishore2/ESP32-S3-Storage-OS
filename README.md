@@ -2,6 +2,10 @@
 
 Firmware for an ESP32-S3 N16R8 with one USB mass-storage drive. It provides an authenticated hotspot dashboard, binary file streaming, staged uploads, logical USB eject, PSRAM-backed pages, and optional signed OTA. A separate UART example demonstrates the storage SDK.
 
+## Import a PlatformIO project
+
+On Windows, run `.\Import-Project.ps1` from this checkout. Choose a trusted Arduino ESP32 project's `platformio.ini`. The helper builds a separate combined firmware and opens Explorer and the USB installer. Select the generated `.integrated.bin` under **Install → Integrated firmware**. See [source compatibility and terminal controls](docs/IMPORT.md).
+
 ## Choose a mode
 
 | Mode | How to start | Access while running |
@@ -16,7 +20,7 @@ See [project development, USB profiles and recovery](docs/MODES.md).
 
 ## USB filesystem support
 
-Use FAT32 for saving files. Experimental NTFS support allows browsing and downloading ordinary files. The dashboard labels NTFS as read-only and disables changes. The firmware uses a sector reader without registering a writable filesystem for NTFS. It does not check Windows ACLs. Anyone with dashboard credentials can read accessible files, so use only media you intend to share.
+Use FAT32 for saving files. The dashboard identifies the mounted FAT variant or NTFS, reports physical drive and mounted volume sizes separately, and shows current write access. Experimental NTFS support allows browsing and downloading ordinary files. The dashboard labels NTFS as read-only and disables changes. The firmware uses a sector reader without registering a writable filesystem for NTFS. It does not check Windows ACLs. Anyone with dashboard credentials can read accessible files, so use only media you intend to share.
 
 - Requires USB mass storage with 512-byte logical sectors and a capacity below 2 TiB.
 - Supports standalone NTFS, the first MBR type 07 partition if NTFS, or the first NTFS Microsoft Basic Data partition on a standard GPT with 128-byte entries. EFI partitions are skipped on GPT.

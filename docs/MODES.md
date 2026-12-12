@@ -22,6 +22,10 @@ HUB1 4 1000
 
 Choose **USB projects → Run profile**. GPIO 0 uses its pull-up. GPIO 4 through 7 are inputs for externally driven logic. The sampling period is 250–60000 milliseconds. Use filenames up to 47 ASCII characters with letters, digits, spaces, hyphens, underscores and periods. Profile files must fit in 47 bytes. The selected pin, period and name persist on the board even when the stick is removed. Profiles configure compiled code. They do not execute scripts or binaries.
 
+### Importing Arduino source
+
+For compatible existing projects, use the [PlatformIO importer](IMPORT.md). Its combined firmware uses the imported sketch in place of GPIO profiles. The standard firmware keeps the profile picker.
+
 ### Integrating a native project
 
 Add a C++ file to src and override the three weak callbacks declared in include/project_mode.h. Rebuild the Storage OS profile. Do not start another USB host or Wi-Fi server. Keep callbacks bounded, communicate through project_log, and close StorageReader or StagedStorageFile handles on the same worker before returning. Trusted application code can write FAT data through the SDK independently of browser permissions. Use it only with authorized media.

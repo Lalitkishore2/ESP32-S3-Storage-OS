@@ -88,7 +88,7 @@ void execute(void*) {
             ticks = 1;
         } else project_log("Project initialization or save failed");
         while (ok) {
-            const bool wake = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(p.period));
+            const bool wake = ulTaskNotifyTake(pdTRUE, integrated_name() ? 1 : pdMS_TO_TICKS(p.period));
             char path[sizeof(pending)];
             uint32_t generation;
             {
@@ -113,6 +113,14 @@ void execute(void*) {
         pending[0] = 0;
     }
 }
+}
+
+const char* __attribute__((weak)) integrated_name() { return nullptr; }
+bool __attribute__((weak)) integrated_input(const char*) { return false; }
+
+bool project_input(const char* line) {
+    std::lock_guard<std::mutex> lock(guard);
+    return integrated_name() && (state == State::Running || state == State::Starting) && integrated_input(line);
 }
 
 bool __attribute__((weak)) integrated_begin(unsigned pin) {
@@ -145,6 +153,8 @@ void project_init() {
     Profile saved{};
     if (!prefs.begin("hub-mode", true) || prefs.getBytesLength("profile") != sizeof(saved) ||
         prefs.getBytes("profile", &saved, sizeof(saved)) != sizeof(saved) || !valid(saved)) return;
+    if (integrated_name() ? strcmp(saved.name, integrated_name()) != 0 :
+        (strcmp(saved.name, "GPIO monitor") && !strstr(saved.name, ".hub"))) return;
     const auto reason = esp_reset_reason();
     if (reason != ESP_RST_POWERON && reason != ESP_RST_SW && reason != ESP_RST_EXT) {
         persist({});
@@ -156,7 +166,10 @@ void project_init() {
 
 bool project_start(const char* name) {
     Profile p{"GPIO monitor", 0, 1000};
-    if (name && *name) {
+    if (integrated_name()) {
+        if (name && *name) return false;
+        strlcpy(p.name, integrated_name(), sizeof(p.name));
+    } else if (name && *name) {
         if (strlcpy(p.name, name, sizeof(p.name)) >= sizeof(p.name) || !valid(p)) return false;
         const char* ext = strrchr(name, '.');
         if (!ext || strcasecmp(ext, ".hub")) return false;
@@ -219,8 +232,8 @@ void project_status(char* out, size_t length) {
         strlcat(log, "\\n", sizeof(log));
     }
     snprintf(out, length,
-        "{\"mode\":\"%s\",\"name\":\"%s\",\"pin\":%u,\"period\":%u,\"ticks\":%u,\"standalone\":%s,\"log\":\"%s\"}",
-        modes[static_cast<unsigned>(state)], selected.name, selected.pin, selected.period,
+        "{\"sketch\":\"%s\",\"mode\":\"%s\",\"name\":\"%s\",\"pin\":%u,\"period\":%u,\"ticks\":%u,\"standalone\":%s,\"log\":\"%s\"}",
+        integrated_name() ? integrated_name() : "", modes[static_cast<unsigned>(state)], selected.name, selected.pin, selected.period,
         unsigned(ticks), ready ? "true" : "false", log);
 }
 

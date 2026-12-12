@@ -19,3 +19,8 @@ bool project_enable_write(bool enable);
 bool project_can_write();
 bool standalone_available();
 bool standalone_select(const char* usb_digest);
+
+// Optional adapter supplied by the PlatformIO importer.
+const char* integrated_name();
+bool integrated_input(const char* line);
+bool project_input(const char* line);

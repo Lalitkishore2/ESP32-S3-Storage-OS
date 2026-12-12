@@ -61,9 +61,13 @@ dl div{border-top:1px solid var(--line);padding-top:10px}dd{margin:3px 0 0;font-
 <p id="modeNote" role="status"></p>
 <details id="console"><summary>Live console &amp; setup</summary>
 <pre id="terminal"></pre>
-<p>Integrated mode keeps file access online. The built-in monitor samples BOOT on GPIO 0. Open /apps and run a .hub profile to change the pin or interval.</p>
+<div class="toolbar" id="serialControls" hidden><input id="command" maxlength="120" placeholder="Send a line to Serial" aria-label="Terminal input" autocomplete="off"><button id="send">Send</button></div>
+<p id="serialNote" role="status"></p>
+<p id="projectHelp">Integrated mode keeps file access online. The built-in monitor samples BOOT on GPIO 0. Open /apps and run a .hub profile to change the pin or interval.</p>
 <p>Standalone takes over the board. Install a trusted binary in slot 1 with the <a href="https://lalitkishore2.github.io/ESP32-S3-Storage-OS/" target="_blank" rel="noopener noreferrer">USB installer</a>. Use Programs to return to Storage OS.</p></details>
 </section>
+<details id="drive" hidden open><summary id="driveTitle">Drive details</summary><dl id="driveStats"></dl>
+<p id="volumeWarning"></p></details>
 <section><div class="row"><h2>Files</h2><button id="refresh" type="button">Refresh</button></div>
 <p id="notice" role="status"></p>
 <div id="empty"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="20" width="36" height="18" rx="5"/><path d="M6 24 12 11Q13 9 16 9H32Q35 9 36 11L42 24M13 29H24M33 29H36"/></svg>
@@ -108,7 +112,7 @@ $('show').onclick=()=>{
 };
 function signedOut(message=''){
   $('panel').hidden=true;$('login').hidden=false;$('error').textContent=message;
-  $('terminal').textContent='';$('modeNote').textContent='';$('rows').replaceChildren();$('stats').replaceChildren();$('password').value='';
+  $('driveStats').replaceChildren();$('command').value='';$('serialNote').textContent='';$('terminal').textContent='';$('modeNote').textContent='';$('rows').replaceChildren();$('stats').replaceChildren();$('password').value='';
   $('file').value='';$('image').value='';$('signature').value='';
   mounted=listed=false;current='/';hidePassword();
   ($('user').value?$('password'):$('user')).focus();
@@ -145,7 +149,7 @@ function controls(){
   $('count').textContent=items.length+' selected';
   $('downloads').disabled=busy||!items.length||items.some(i=>i.dataset.folder==='true');
   $('moves').disabled=$('deletes').disabled=busy||!items.length||!writable;
-  $('logout').disabled=busy;
+  $('send').disabled=busy;$('logout').disabled=busy;
   for(const id of ['mkdir','eject','upload','file']) $(id).disabled=busy||!mounted||guest||(!writable&&id!=='eject');
   $('stage').disabled=busy||otaState==='ready_to_boot'; $('boot').disabled=busy||otaState!=='ready_to_boot';
   $('up').disabled=busy||current==='/'; $('refresh').disabled=busy;
@@ -201,7 +205,10 @@ async function projectInfo(){
   const p=await (await call('project')).json();
   mode=p.mode;approved=p.standalone;
   $('mode').textContent=mode==='storage'?'Storage mode':mode==='integrated'?'Integrated mode':mode+'…';
-  $('running').textContent=p.name?p.name+' · Core 1 · '+p.ticks+' samples':'Storage services online. No integrated project is running.';
+  $('serialControls').hidden=!p.sketch||!['integrated','starting'].includes(mode);
+  $('apps').hidden=!!p.sketch;
+  $('projectHelp').hidden=!!p.sketch;
+  $('running').textContent=p.sketch?p.sketch+' · '+(p.name?'Core 1 · '+p.ticks+' loops':'Ready to start'):p.name?p.name+' · Core 1 · '+p.ticks+' samples':'Storage services online. No integrated project is running.';
   $('live').href='http://'+location.hostname+':8080/';
   $('terminal').textContent=p.log||'Waiting for project output.';
   $('terminal').scrollTop=$('terminal').scrollHeight;
@@ -228,6 +235,32 @@ $('apps').onclick=()=>run(()=>list('/apps'));
 $('standalone').onclick=()=>{
   if(confirm('Start the USB-approved slot 1 image? Unplug all storage first. The dashboard will stop until you return to Storage OS.'))changeMode({action:'standalone'});
 };
+$('send').onclick=()=>run(async()=>{
+  const line=$('command').value;
+  if(!line)return;
+  try{
+    await call('project',{action:'input'},'POST',line);
+    $('command').value='';$('serialNote').textContent='Line queued.';
+  }catch(e){$('serialNote').textContent=e.message;}
+});
+$('command').onkeydown=e=>{if(e.key==='Enter')$('send').click();};
+const capacity=bytes=>bytes>=1073741824?(bytes/1073741824).toFixed(2)+' GiB':mib(bytes);
+function driveDetails(s){
+  $('drive').hidden=!s.mounted;
+  if(!s.mounted){$('driveStats').replaceChildren();return;}
+  $('driveTitle').textContent=s.format+' · '+(s.model||'USB mass storage');
+  const metrics=[['Manufacturer',s.manufacturer||'Not reported'],['USB VID : PID',s.usbId],
+    ['Physical device',capacity(s.deviceBytes)],['Mounted volume',capacity(s.capacity)],
+    ['Free space',s.readOnly?'Unknown':capacity(s.free)],['Sector size',s.sectorBytes+' B'],
+    ['Cluster size',s.clusterBytes+' B'],['Start sector',s.startSector],
+    ['Dashboard access',s.writable?'Read and write':'Read only']];
+  $('driveStats').replaceChildren(...metrics.map(([key,val])=>{
+    const box=document.createElement('div'),k=document.createElement('dt'),v=document.createElement('dd');
+    k.textContent=key;v.textContent=val;box.append(k,v);return box;
+  }));
+  $('volumeWarning').textContent=s.deviceBytes&&s.capacity<s.deviceBytes*.8?
+    'Only part of this device is mounted. Check the volume before enabling writes.':'';
+}
 async function status(){
   const s=await(await call('stats')).json();
   const oldMode=mode;
@@ -238,7 +271,8 @@ async function status(){
   generation=s.generation;writable=s.writable;
   readOnly=s.readOnly; station=s.station;
   mounted=s.mounted; otaState=s.ota; $('firmware').hidden=station||otaState==='disabled';
-  $('state').textContent=mounted?(readOnly?'NTFS - Read only - '+mib(s.capacity):!writable?'FAT - Read only':s.capacity?mib(s.free)+' free of '+mib(s.capacity):'USB mounted'):({
+  driveDetails(s);
+  $('state').textContent=mounted?s.format+' · '+(readOnly?capacity(s.capacity):capacity(s.free)+' free of '+capacity(s.capacity)):({
     waiting:'Waiting for USB storage',ejected:'Drive ejected',disconnected:'USB disconnected',
     device_not_ready:'USB adapter detected. Disk is not ready.',
     mount_failed:'Could not mount USB storage',fault:'USB host error',mounting:'Mounting USB storage'
@@ -355,5 +389,6 @@ $('boot').addEventListener('click',()=>{
 });
 controls();
 run(status,false);
+setInterval(()=>{if(!document.hidden&&!$('panel').hidden&&!guest&&!leaving&&$('console').open)run(projectInfo,false);},1000);
 setInterval(()=>{if(!document.hidden&&!$('panel').hidden&&!leaving)run(status,false);},4000);
 </script></body></html>)HTML";
