@@ -22,6 +22,9 @@ function controls() {
   }
   $('flash').disabled = busy || !supported || !$('consent').checked;
 }
+const feedback = document.querySelector('.feedback');
+$('unsupported').hidden = supported;
+$('guestAccess').onchange = () => { $('publicRisk').hidden = !$('guestAccess').checked; };
 const secrets = [...document.querySelectorAll('.secret button')];
 function visibility(button, show) {
   const input = $(button.getAttribute('aria-controls'));
@@ -34,6 +37,10 @@ for (const button of secrets) {
 }
 function tab(name) {
   for (const button of secrets) visibility(button, false);
+  if (name !== 'install') {
+    $('consent').checked = false;
+    controls();
+  }
   const inline = name === 'install' && $('setup').checked;
   $(inline ? 'inline' : 'settings').append($('wifi'));
   for (const id of ['install','wifi','program']) {
@@ -55,11 +62,19 @@ preview();
 $('consent').onchange = controls;
 function displayImage() {
   const custom = $('integrated').files[0];
+  $('resetImage').hidden = !custom;
+  $('imageName').textContent = custom ? 'Integrated firmware' : 'Standard firmware';
+  $('imageHint').textContent = custom ? 'Local file selected' : 'Storage OS with GPIO monitor';
   $('version').textContent = custom ? custom.name : images.at(-1).sha256.slice(0,12);
   $('consent').checked = false;
   controls();
 }
 $('integrated').onchange = displayImage;
+$('resetImage').onclick = () => {
+  $('integrated').value = '';
+  displayImage();
+  $('integrated').focus();
+};
 displayImage();
 controls();
 if (!supported) message('Open this page over HTTPS or localhost in desktop Chrome or Edge with Web Serial enabled.', true);
@@ -72,17 +87,27 @@ async function action(fn, requiresSerial = true) {
   for (const button of secrets) visibility(button, false);
   $('verified').hidden = true;
   busy = true;
+  feedback.dataset.state = 'busy';
+  message(requiresSerial ? 'Choose the COM / UART port for your board.' : 'Preparing download…');
   controls();
   $('local').hidden = $('open').hidden = true;
   $('progress').hidden = true;
+  feedback.scrollIntoView({block:'nearest'});
   try { await fn(); }
   catch (err) {
-    message(err.name === 'NotFoundError' ? 'No USB port selected.' :
-      err.message + ' Close serial monitors and check the UART cable before retrying.', true);
+    const cancelled = err.name === 'NotFoundError';
+    const hint = ['NetworkError','InvalidStateError'].includes(err.name)
+      ? ' Close serial monitors and check the COM cable before retrying.' : '';
+    message(cancelled ? 'No USB port selected. No changes made.' : err.message + hint, !cancelled);
+    $('progress').hidden = true;
   } finally {
     selected = installedMac = undefined;
     busy = false;
+    const result = $('message');
+    const cancelled = /cancelled|^No USB port|^No access changes/i.test(result.textContent);
+    feedback.dataset.state = result.classList.contains('error') ? 'error' : cancelled ? 'idle' : 'done';
     controls();
+    feedback.scrollIntoView({block:'nearest'});
   }
 }
 
@@ -143,9 +168,9 @@ async function install(mode = 'install') {
       fileArray = program ? [bundle[2], program] : [bundle[2]];
     }
     const prompt = program ? 'Replace slot 1 on ' + mac + ' and start ' + program.name +
-      '?\\nOnly continue with a trusted program. It can erase Storage OS and access all data.' :
-      'Select Storage OS on ' + mac + '? This resets OTA boot selection.';
-    if (!confirm(!full ? prompt : 'Flash ESP32-S3 ' + mac + '?' + (custom ? '\nIntegrated image: '+custom.name+'\nIt has full access to settings and drives.' : '') + '\n\nThis will overwrite the existing program, bootloader and partition table. Your current code will stop running. Back up anything you need first.\n\nThis does not securely erase all stored data. Continue?')) {
+      '?\nThis replaces the previous app or OTA backup. Unplug storage first.\nOnly continue with a trusted program. It can erase Storage OS and access all data.' :
+      'Select Storage OS on ' + mac + '? This resets OTA boot selection. Unplug storage first.';
+    if (!confirm(!full ? prompt : 'Flash ESP32-S3 ' + mac + '?' + (custom ? '\nIntegrated image: '+custom.name+'\nIt has full access to settings and drives.' : '') + '\n\nThis will overwrite the existing program, bootloader and partition table. Your current code will stop running. Back up anything you need first.\n\nSaved settings and data may remain. Unplug storage and keep power connected during flashing. Continue?')) {
       message('Installation cancelled. No flash written.');
       return;
     }
@@ -159,7 +184,8 @@ async function install(mode = 'install') {
       reportProgress(index, written, total) {
         const fraction = Math.min(1, written / Math.max(1,total));
         $('progress').value = 99*(sum(sizes.slice(0,index))+fraction*sizes[index])/sum(sizes);
-        message('Writing and verifying ' + fileArray[index].name + ' · ' + mac);
+        const percent = Math.floor($('progress').value);
+        message(percent + '% · Writing and verifying ' + fileArray[index].name + '. Keep the board connected.');
       }
     });
     $('progress').value = 100;
@@ -291,12 +317,14 @@ async function configure(save, digest, permission) {
         if (save && !sent) {
           const warning = (!$('key').value ? '\n\nThe board will join an open Wi-Fi network.' : '') +
             (!$('admin').value ? '\n\nDashboard login will be OFF. Anyone who can reach the board can browse and download files.' : '');
-          if (!confirm('Save Wi-Fi and dashboard settings to hub-' + mac + ' and restart it?' + warning)) {
+          if (!confirm('Save Wi-Fi and dashboard settings to hub-' + mac + ' and restart it?\nLogin ID: ' +
+            $('user').value + '\nAddress: ' + hostname() + '.local' + warning)) {
             message('Setup cancelled. No settings changed.');
             return;
           }
           await writer.write(command);
           $('guestAccess').checked = false;
+          $('publicRisk').hidden = true;
           access = '';
           for (const id of ['key', 'keyAgain', 'admin', 'adminAgain']) $(id).value = '';
           sent = true;

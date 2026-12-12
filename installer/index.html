@@ -8,12 +8,16 @@
 <link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
 </head>
 <body>
-<header><strong class="brand"><span class="mark" aria-hidden="true"></span>Storage OS</strong><small>ESP32-S3 &nbsp; / &nbsp; N16R8</small></header>
+<header>
+  <strong class="brand"><span class="mark" aria-hidden="true"></span>Storage OS</strong>
+  <span class="sub">USB installer</span>
+  <a href="https://github.com/Lalitkishore2/ESP32-S3-Storage-OS#readme" target="_blank" rel="noopener noreferrer">Setup guide &nearr;</a>
+</header>
 <main>
-<aside>
+<aside id="ports">
 <p class="eyebrow">Hardware guide</p>
-<h1>Connect your board</h1>
-<p>Unplug storage. Connect <b>COM</b> to your computer with a USB-C data cable. Close serial monitors.</p>
+<h1>ESP32-S3 <span>N16R8</span></h1>
+<p>16 MB flash &middot; 8 MB octal PSRAM</p>
 <figure class="board">
   <div class="photos">
     <div>
@@ -30,33 +34,44 @@
   <figcaption>Board photos by <a href="https://www.nznelectronics.co.nz/products/esp32-s3-devkitc-n16r8-dev-board" target="_blank" rel="noopener noreferrer">NZN Electronics</a></figcaption>
 </figure>
 <dl class="connections">
-  <dt>COM</dt><dd>Power, flashing and serial console.</dd>
-  <dt>USB</dt><dd>Storage via OTG after setup.</dd>
+  <dt>COM</dt><dd>Connect to your computer with a USB-C data cable for power and programming.</dd>
+  <dt>USB</dt><dd>Connect storage here after setup. Use an OTG adapter if needed.</dd>
 </dl>
-<p class="hint">Check the labels on the back of your board. Port positions vary. If COM is missing from the browser, check your cable and USB serial driver.</p>
+<details><summary>Can&rsquo;t find the port?</summary>
+<p>Check the printed labels on your board. Port positions vary. Close serial monitors, use a data cable and check the USB serial driver. Try desktop Chrome or Edge over HTTPS.</p></details>
 </aside>
 <section>
+<p id="unsupported" class="warning" hidden>USB access unavailable. Open this page over HTTPS in desktop Chrome or Edge with Web Serial enabled.</p>
 <nav class="tabs" aria-label="Setup"><button id="installTab" aria-pressed="true">Install</button><button id="wifiTab" aria-pressed="false">Wi-Fi</button><button id="programTab" aria-pressed="false">Programs</button></nav>
 <div id="install">
 <h2>Install Storage OS</h2>
-<p>Use desktop Chrome or Edge with an ESP32-S3, 16 MB flash and 8 MB octal PSRAM.</p>
-<div class="build"><b>Firmware build</b><code id="version"></code></div>
-<label>Integrated firmware (optional)<input type="file" id="integrated" accept=".bin"></label>
-<p class="hint">Leave empty for standard firmware. To run a project alongside storage, <a href="https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/blob/main/docs/IMPORT.md" target="_blank" rel="noopener noreferrer">build a local copy</a> and keep the trusted .integrated.bin for recovery.</p>
-<label class="check"><input type="checkbox" id="setup">Set Wi-Fi and dashboard login during installation</label>
+<p>Connect the <b>COM / UART</b> port and close any serial monitors. Use desktop Chrome or Edge. <a class="portHelp" href="#ports">See port photos</a></p>
+<div class="build"><div><strong id="imageName">Standard firmware</strong><small id="imageHint">Storage OS with GPIO monitor</small></div><code id="version"></code></div>
+<details id="custom"><summary>Use integrated firmware <span>Optional</span></summary>
+<p>To run a sketch alongside storage, <a href="https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/blob/main/docs/IMPORT.md" target="_blank" rel="noopener noreferrer">build your project</a> and choose its .integrated.bin file. Only use trusted images. They have full access to settings and drives.</p>
+<label>Integrated firmware<input type="file" id="integrated" accept=".bin"></label>
+<button id="resetImage" hidden>Use standard firmware</button></details>
+<label class="check option"><input type="checkbox" id="setup">Set Wi-Fi and dashboard login during installation</label>
 <div id="inline"></div>
-<label class="check caution"><input type="checkbox" id="consent">I have backed up my code. Flashing replaces the current program and partition layout. Settings and old data may remain.</label>
+<div class="warning" id="risk">
+<strong>Flashing replaces the current program</strong>
+<p id="riskText">The installer overwrites the bootloader, partition table, boot selection and Storage OS slot. Saved settings and old data may remain. Keep power connected until verification finishes.</p>
+<label class="check"><input type="checkbox" id="consent" aria-describedby="riskText">I backed up my code, safely ejected storage and unplugged it from the board.</label>
+</div>
 <button class="primary" id="flash" disabled>Choose USB port &amp; install</button>
+<p class="hint center">You can check the board address before confirming.</p>
 </div>
 <div id="settings"><form id="wifi" hidden autocomplete="off">
 <h2>Join a Wi-Fi network</h2>
-<p>Use a trusted 2.4 GHz network. Settings go directly to the selected board over USB and persist after restart.</p>
+<p>Use a trusted 2.4 GHz network. Settings are sent over USB and saved on the board.</p>
+<p class="warning">Saving settings or finding the dashboard restarts the board. Safely eject and unplug storage first.</p>
 <label>Network name<input id="ssid" required maxlength="32" autocomplete="off"></label>
 <div class="secret"><label for="key">Wi-Fi password</label>
 <div><input id="key" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="key" aria-label="Show wi-fi password">Show</button></div></div>
 <div class="secret"><label for="keyAgain">Re-enter Wi-Fi password</label>
 <div><input id="keyAgain" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="keyAgain" aria-label="Show re-enter wi-fi password">Show</button></div></div>
 <p class="hint">Leave both Wi-Fi fields blank only for an open network. Protected networks require 8–63 bytes.</p>
+<h3>Dashboard access</h3>
 <label>Login ID<input id="user" required maxlength="20" placeholder="office" autocomplete="off" spellcheck="false"></label>
 <p class="hint">Choose a different ID for each board. Use lowercase letters, numbers and internal hyphens.</p>
 <label class="check"><input type="checkbox" id="directory">Make this the main board at storage.local (only one per network)</label>
@@ -66,7 +81,8 @@
 <div class="secret"><label for="adminAgain">Re-enter dashboard password</label>
 <div><input id="adminAgain" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="adminAgain" aria-label="Show re-enter dashboard password">Show</button></div></div>
 <label class="check"><input type="checkbox" id="guestAccess">Allow public read-only access without a dashboard password</label>
-<p class="hint">Use a unique password up to 63 bytes and sign in with your ID. Public access requires both fields blank and the checkbox above. Anyone on the network who can reach the board can then browse and download files. HTTP traffic is unencrypted.</p>
+<p class="hint">Use a unique password up to 63 bytes. Dashboard traffic uses unencrypted HTTP.</p>
+<p id="publicRisk" role="alert" class="warning" hidden>Anyone who can reach the board can browse and download your files. Leave both dashboard password fields blank for public access.</p>
 <button class="primary" id="save">Save to board &amp; restart</button>
 <button type="button" id="status">Find dashboard over USB</button>
 </form></div>
@@ -74,7 +90,9 @@
 <h2>Storage &amp; projects</h2>
 <p>Start integrated mode on the board dashboard for simultaneous project and file access. Stop the project before installing standalone firmware.</p>
 <h3>USB file management</h3>
-<p>Sign in to the board dashboard to enable writes or make the drive read-only. You can also use COM here. Protected enclosures stay read-only. For direct NTFS access, use a clean NTFS 3.1 data stick with 4 KiB clusters. Enable writes to save ordinary files directly. No workspace is required. Finish transfers before using COM. Disconnecting the drive or restarting revokes access.</p>
+<p>Keep the drive attached for these controls. Finish transfers first. You can also manage access on the dashboard.</p>
+<p class="warning">Enabling writes lets all signed-in users change and delete files until you lock, eject or restart. Use backed-up media only. Protected enclosures stay read-only.</p>
+<p class="hint">Direct NTFS writes are experimental. Use a clean NTFS 3.1 data stick with 4 KiB clusters. No workspace is required.</p>
 <button id="enableWrites">Enable writes</button><button id="disableWrites">Make read-only</button>
 <details><summary>Experimental NTFS workspace</summary>
 <p>Use a backed-up NTFS data stick with 4 KiB clusters. This optional 8 MiB exFAT workspace keeps saves inside HUBSTORE.IMG. Skip it for direct NTFS access. Avoid system drives and hard disks.</p>
@@ -89,15 +107,15 @@
 </details>
 <h3>Standalone program</h3>
 <p class="hint">If you installed an integrated image, first select that same image under Install. The installer checks slot 0 before changing slot 1 or returning to Storage OS.</p>
-<p>Safely eject and unplug storage first. Use the COM cable. Storage OS stays in slot 0. Installing a program replaces slot 1, including any previous OTA backup.</p>
+<p class="warning">Safely eject and unplug storage first. Use the COM cable. Storage OS stays in slot 0. Installing a program replaces slot 1, including any previous OTA backup.</p>
 <label>Optional ESP32-S3 application (.bin)<input type="file" id="binary" accept=".bin"></label>
 <p class="hint">Leave empty for USB Inspect. Only use trusted apps. They have full access to flash, settings and connected drives.</p>
 <button class="primary" id="launch">Install and start program</button>
 <p>In USB Inspect, hold BOOT for two seconds and release to return. For other apps, use the button below to select Storage OS over USB.</p>
 <button id="restore">Return to Storage OS</button>
 </div>
-<div class="feedback" role="status"><progress id="progress" max="100" value="0" hidden></progress>
-<div id="verified" hidden></div><div id="message">Ready to connect</div><a hidden id="local" target="_blank" rel="noopener noreferrer"></a> <a hidden id="open" target="_blank" rel="noopener noreferrer">Open dashboard ↗</a></div>
+<div class="feedback" role="status"><progress aria-label="Flash progress" id="progress" max="100" value="0" hidden></progress>
+<div id="verified" hidden></div><div id="message">Waiting for USB selection</div><a hidden id="local" target="_blank" rel="noopener noreferrer"></a> <a hidden id="open" target="_blank" rel="noopener noreferrer">Open dashboard ↗</a></div>
 </section>
 </main>
 </body></html>
