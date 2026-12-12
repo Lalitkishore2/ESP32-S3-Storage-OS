@@ -74,10 +74,10 @@
 <h2>Storage &amp; projects</h2>
 <p>Start integrated mode on the board dashboard for simultaneous project and file access. Stop the project before installing standalone firmware.</p>
 <h3>USB file management</h3>
-<p>Sign in to the board dashboard to enable writes or make the drive read-only. You can also use COM here. Protected enclosures and ordinary NTFS files stay read-only. Finish transfers before using COM. Disconnecting the drive or restarting revokes access.</p>
+<p>Sign in to the board dashboard to enable writes or make the drive read-only. You can also use COM here. Protected enclosures stay read-only. For direct NTFS access, use a clean NTFS 3.1 data stick with 4 KiB clusters. Enable writes to save ordinary files directly. No workspace is required. Finish transfers before using COM. Disconnecting the drive or restarting revokes access.</p>
 <button id="enableWrites">Enable writes</button><button id="disableWrites">Make read-only</button>
 <details><summary>Experimental NTFS workspace</summary>
-<p>Use a backed-up NTFS data stick with 4 KiB clusters. An 8 MiB exFAT workspace inside HUBSTORE.IMG holds your saves. You cannot change other NTFS files. Avoid system drives and hard disks.</p>
+<p>Use a backed-up NTFS data stick with 4 KiB clusters. This optional 8 MiB exFAT workspace keeps saves inside HUBSTORE.IMG. Skip it for direct NTFS access. Avoid system drives and hard disks.</p>
 <ol>
 <li>Download the empty workspace once. Copy it to the root of the stick as HUBSTORE.IMG. Never replace an existing workspace.</li>
 <li>Eject the stick from your computer and plug it into the board’s USB port. Keep COM connected. Stop any running project.</li>

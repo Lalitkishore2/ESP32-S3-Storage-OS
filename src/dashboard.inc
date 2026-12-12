@@ -224,6 +224,7 @@ $('jump').onclick=e=>{
 };
 let polling=null, nextStatus=0, lastMode='', lastDrive='';
 function clearListing(folder='/'){
+  $('workspace').hidden=true;
   current=folder; listed=false;
   $('path').textContent=folder;$('file').value='';$('filter').value='';
   $('all').checked=false;$('rows').replaceChildren();$('noResults').hidden=true;
@@ -332,6 +333,8 @@ async function list(folder,signal){
   $('all').checked=false;
   if(current!==folder)$('filter').value='';
   current=folder; listed=true; $('path').textContent=current; $('rows').replaceChildren();
+  $('workspace').hidden=!workspaceAllowed || folder!=='/' ||
+    !result.items.some(item=>!item.directory && item.name==='HUBSTORE.IMG' && item.size===8396800);
   for(const item of result.items){
     const path=pathTo(item.name), row=$('rows').insertRow();
     const name=row.insertCell(), size=row.insertCell(), actions=row.insertCell();
@@ -415,7 +418,7 @@ function driveDetails(s){
   $('driveTitle').textContent=s.format+' · '+(s.model||'USB mass storage');
   const metrics=[['Manufacturer',s.manufacturer||'Not reported'],['USB VID : PID',s.usbId],
     ['Physical device',capacity(s.deviceBytes)],['Mounted volume',capacity(s.capacity)],
-    ['Free space',s.readOnly&&!s.writeCapable?'Unknown':capacity(s.free)],['Sector size',s.sectorBytes+' B'],
+    ['Free space',s.format==='NTFS'||(s.readOnly&&!s.writeCapable)?'Unknown':capacity(s.free)],['Sector size',s.sectorBytes+' B'],
     ['Cluster size',s.clusterBytes+' B'],['Start sector',s.startSector],
     ['Dashboard access',s.writable?'Read and write':'Read only']];
   if(s.usbDiagnostics)metrics.push(['USB startup',s.usbDiagnostics]);
@@ -427,12 +430,13 @@ function driveDetails(s){
   const linux=/\b83 @ (\d+) \+ (\d+)/.exec(s.layout||'');
   $('volumeWarning').textContent=s.format==='NTFS workspace (exFAT)'?
     'Inside HUBSTORE.IMG. Eject and reconnect to browse the original NTFS files.':
-    s.format==='NTFS'?'Ordinary NTFS files are read-only. A prepared HUBSTORE.IMG is required for workspace saves.':
+    s.format==='NTFS'?(s.writeCapable?'Direct NTFS writes are experimental. Use backed-up media and eject before unplugging.':'Direct NTFS writes are unavailable for this drive.'):
     linux&&Number(linux[1])!==s.startSector?
     'Linux partition · '+capacity(Number(linux[2])*512)+' · not mounted. Type 83 does not identify a filesystem. Inspect with LINUX SECTOR 0 over COM.':
     s.deviceBytes&&s.capacity<s.deviceBytes*.8?
     'Only part of this device is mounted. Check the volume before enabling writes.':'';
 }
+let workspaceAllowed=false;
 async function status(signal,refresh=false){
   const s=await(await call('stats')).json();
   if(signal?.aborted)return;
@@ -449,12 +453,12 @@ async function status(signal,refresh=false){
   const key=[s.mounted,s.generation,s.format,s.free,s.capacity,s.writable,s.readOnly,s.usbId,s.layout].join('|');
   if(key!==lastDrive){driveDetails(s);lastDrive=key;}
   $('connection').textContent='ESP32-S3 · '+s.cpuMHz+' MHz';
-  const known=mounted&&s.capacity>0&&(!readOnly||s.writeCapable);
+  const known=mounted&&s.format!=='NTFS'&&s.capacity>0&&(!readOnly||s.writeCapable);
   $('usage').hidden=!known;
   const percent=known?Math.max(0,Math.min(100,100*(1-s.free/s.capacity))):0;
   $('usage').value=percent;
   $('used').textContent=known?percent.toFixed(1)+'% used':'';
-  $('state').textContent=mounted?s.format+' · '+(readOnly?capacity(s.capacity):capacity(s.free)+' free of '+capacity(s.capacity)):({
+  $('state').textContent=mounted?s.format+' · '+(readOnly||s.format==='NTFS'?capacity(s.capacity):capacity(s.free)+' free of '+capacity(s.capacity)):({
     waiting:'Waiting for USB storage',ejected:'Drive ejected',disconnected:'USB disconnected',
     device_not_ready:'USB adapter detected. Disk is not ready.',
     mount_failed:'Could not mount USB storage',fault:'USB host error',mounting:'Mounting USB storage'
@@ -478,7 +482,8 @@ async function status(signal,refresh=false){
   $('mkdir').hidden=$('uploads').hidden=$('moves').hidden=$('deletes').hidden=!writable;
   $('writeMode').hidden=guest||!mounted||!s.writeCapable;
   $('writeMode').textContent=writable?'Make read-only':'Enable writes';
-  $('workspace').hidden=guest||!mounted||s.format!=='NTFS'||['152d:0578','0bc2:ab24'].includes(s.usbId);
+  workspaceAllowed=!guest&&mounted&&!writable&&s.format==='NTFS'&&!['152d:0578','0bc2:ab24'].includes(s.usbId);
+  if(!workspaceAllowed)$('workspace').hidden=true;
   $('permission').textContent=mounted&&!guest&&s.writeCapable?
     (writable?'All signed-in users can edit this drive, even after you sign out. Lock or eject when finished.':'Enable writes to upload, move or delete files.'):'';
   document.title=s.device+' | Storage Hub';

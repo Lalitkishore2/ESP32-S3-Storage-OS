@@ -458,7 +458,8 @@ esp_err_t access_mode(httpd_req_t* req) {
     } else if (!strcmp(action, "on")) {
         ok = usb_specs().write_capable && project_enable_write(true);
     } else return reject(req, "400 Bad Request", "Unknown drive action.");
-    if (!ok) return reject(req, "409 Conflict", "Access unchanged. Check drive compatibility and stop active projects.");
+    if (!ok) return reject(req, "409 Conflict", !strcmp(action,"on") && *usb_issue()
+        ? usb_issue() : "Access unchanged. Check drive compatibility and stop active projects.");
     return reply(req, "200 OK", "Access updated.");
 }
 
@@ -677,7 +678,7 @@ bool web_server_init(const char* admin_password, bool station, const char* user,
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = HTTP_PORT;
-    config.stack_size = 12288;
+    config.stack_size = 20480;
     config.max_uri_handlers = 18;
     config.core_id = 0;
     config.max_resp_headers = 10;

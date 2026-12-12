@@ -1,5 +1,18 @@
 # Validation results
 
+## 12 December 2026 · Direct NTFS on the 32 GB USB stick
+
+The local SerialEcho build on COM6 and COM7 used a Windows-formatted NTFS 3.1 partition with 512-byte sectors and 4096-byte clusters. The first mount refused writes because the NTFS journal indicated an unclean shutdown. After Windows checked, flushed and dismounted the volume, both boards enabled native writes. No workspace image was present.
+
+Each dashboard created a directory, uploaded a binary, renamed it, switched to read-only, downloaded it for comparison and removed the temporary entries while the integrated serial echo was running. Each board then saved a separate 65,539-byte file in the root. COM7 verified COM6's file. Windows read both files with matching SHA-256 hashes and the original Windows marker files remained intact.
+
+| File | SHA-256 |
+| --- | --- |
+| FROM6.BIN | `4f0400086c74434dfe6fb92bb7858149f5bd2e02e7915a74d03cbc391b0f0e2e` |
+| FROM7.BIN | `30c26970b52be2e2944bb36c249b5b06ec0a704013673df71cb863567d3c1d54` |
+
+This test covers one data stick and clean removal. It does not establish power-loss safety, hard disk compatibility or support for other NTFS layouts.
+
 ## 12 December 2026 · Dashboard and installer
 
 The browser tests include switching between the V1 and light themes and between list and tile views at 320 pixels. Selection survives layout changes, and the browser remembers both preferences across reloads.

@@ -1,2 +1,3 @@
 src/filesystems/ex/** linguist-vendored
 src/filesystems/ext/** linguist-vendored
+src/filesystems/ntfs3g/** linguist-vendored -whitespace

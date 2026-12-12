@@ -135,6 +135,19 @@ async function downloadFile(page, name, expected) {
   assert.deepEqual(fs.readFileSync(await download.path()), expected);
 }
 
+test('NTFS shows direct writes without requiring a workspace', async t => {
+  const {page,stats,files} = await board(t, 390);
+  Object.assign(stats, {format:'NTFS',readOnly:true,free:0});
+  await signIn(page);
+  assert(await page.isVisible('#writeMode'));
+  assert(await page.isHidden('#workspace'));
+  assert(await page.isHidden('#usage'));
+  files.set('HUBSTORE.IMG', Buffer.alloc(8396800));
+  await page.click('#refresh');
+  await page.waitForSelector('#workspace:visible');
+  await fits(page);
+});
+
 test('V1 theme and file layout switch locally without losing selection', async t => {
   const { page } = await board(t, 320);
   await signIn(page);

@@ -17,7 +17,7 @@ Use FAT32 for routine saves. Experimental exFAT and ext4 support is built into t
 | FAT12, FAT16, FAT32 | Read and optional write through the bundled ESP-IDF driver |
 | exFAT | Read and optional write on compatible clean volumes. Built-in read-only fallback if the new driver cannot open the volume |
 | ext4 | Read on a compatible clean whole device or the first MBR type 83 partition. Writes require a supported journal-free volume with metadata checksums and file types |
-| NTFS | Read ordinary files. Experimental writes inside a prepared workspace only. |
+| NTFS | Read ordinary files. Experimental direct writes on compatible, clean NTFS 3.1 data sticks. Existing workspaces remain accessible. |
 
 - Requires USB mass storage with 512-byte logical sectors and a capacity below 2 TiB.
 - The reader supports standalone NTFS or exFAT, the first matching MBR type 07 partition, or the first matching Microsoft Basic Data partition on a standard GPT with 128-byte entries. EFI partitions are skipped on GPT.
@@ -40,11 +40,22 @@ USB bridges matching 152D:0578 or 0BC2:AB24 receive an initial 2.5-second settli
 
 ## Access and eject
 
-Both network modes start with read-only dashboard access. Signed-in operators can control projects and eject media. For backed-up, write-capable media, choose **Enable writes** on the dashboard, use **Programs → Enable writes** in the installer or send `WRITE ON` at 115200 baud. Refresh the dashboard. Ejecting, changing drives, restarting or sending `WRITE OFF` revokes the permission. Guests and ordinary NTFS files stay read-only. Always eject through the dashboard before unplugging. The dashboard **Make read-only** button revokes network writes for all sessions. Authenticated API clients can POST to `/api/access?action=on`, `off` or `workspace` with `X-Storage-Request: 1` and `X-Storage-Generation` from current stats. Refresh stats after switching volumes. Use a trusted network because HTTP is unencrypted.
+Both network modes start with read-only dashboard access. Signed-in operators can control projects and eject media. For backed-up, write-capable media, choose **Enable writes** on the dashboard, use **Programs → Enable writes** in the installer or send `WRITE ON` at 115200 baud. Refresh the dashboard. Ejecting, changing drives, restarting or sending `WRITE OFF` revokes the permission. Guests stay read-only. Always eject through the dashboard before unplugging. The dashboard **Make read-only** button revokes network writes for all sessions. Authenticated API clients can POST to `/api/access?action=on`, `off` or `workspace` with `X-Storage-Request: 1` and `X-Storage-Generation` from current stats. Refresh stats after switching volumes. Use a trusted network because HTTP is unencrypted.
+
+## Direct NTFS writes
+
+The experimental direct writer runs NTFS-3G on the ESP32-S3 and works offline. Use only a trusted, backed-up data stick with 512-byte sectors and 4 KiB clusters. Avoid operating system disks, hibernated volumes and hard drives. Known protected USB enclosures remain read-only.
+
+1. Safely eject the NTFS stick in Windows and connect it to the board's native USB port.
+2. Sign in and verify that the dashboard shows **NTFS**. Choose **Enable writes** to work on ordinary files. No workspace file is required. If mounting fails, leave the drive read-only and check its health in Windows.
+3. Upload a new file, download it for verification, or create folders. Use a different name if a file already exists. Moving regular files uses link and unlink operations, so interruption can leave two names. Directory moves, in-place editing and preserving Windows permissions are unsupported. Avoid compressed, sparse, encrypted, system and linked files. Treat the whole volume as shared.
+4. Wait for transfers to finish and choose **Eject USB** before moving the stick to Windows. Interrupting writes or losing power can corrupt the filesystem.
+
+For driver provenance and local test instructions see [the port notes](../src/filesystems/ntfs3g/PORT.md).
 
 ## NTFS workspace
 
-Use only a trusted, backed-up NTFS 3.1 data stick with 512-byte sectors and 4 KiB clusters. Avoid system disks. The installer supplies a preallocated file containing an 8 MiB exFAT volume between two guard clusters. All new folders, uploads and deletions stay inside this file. Windows sees one container file. Download individual saves through the dashboard. The board never allocates NTFS clusters or edits NTFS directory entries, timestamps or journals.
+Use only a trusted, backed-up NTFS 3.1 data stick with 512-byte sectors and 4 KiB clusters. Avoid system disks. The installer supplies a preallocated file containing an 8 MiB exFAT volume between two guard clusters. All new folders, uploads and deletions stay inside this file. Windows sees one container file. Download individual saves through the dashboard. While the workspace is open the firmware confines writes to its payload. To access ordinary files again, eject and reconnect the stick.
 
 1. In the installer, open **Programs → Experimental NTFS workspace** and download the empty file. Copy it once to the root as `HUBSTORE.IMG` (8,396,800 bytes). Never overwrite a workspace that contains saves.
 2. Safely eject from the computer and attach the stick to native USB. First check ordinary files on the dashboard. Stop any project and finish transfers.

@@ -28,7 +28,11 @@ const result = await build({entryPoints:['app.js'], bundle:true, minify:true, ta
 const js = result.outputFiles[0].text;
 const css = (await readFile('style.css', 'utf8')).replaceAll('\r\n','\n');
 const hash = text => "'sha256-" + createHash('sha256').update(text).digest('base64') + "'";
-const notices = [];
+const revision = process.env.GITHUB_SHA || process.env.STORAGE_OS_REVISION || 'main';
+if (!/^(main|[0-9a-f]{40})$/.test(revision)) throw Error('Invalid source revision');
+const source = 'https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/tree/' + revision;
+const notices = ['NTFS-3G (GPL)\n' + await readFile('../src/filesystems/ntfs3g/PORT.md', 'utf8') +
+  '\n' + await readFile('../src/filesystems/ntfs3g/COPYING', 'utf8')];
 for (const file of ['esptool-js/LICENSE', '@noble/hashes/LICENSE', 'pako/LICENSE', 'atob-lite/LICENSE.md']) {
   notices.push(file + '\n' + await readFile(join('node_modules',file), 'utf8'));
 }
@@ -41,7 +45,7 @@ const page = (await readFile('index.html', 'utf8'))
   .replace('n16r8-back.jpg', await photo('back'))
   .replace("default-src 'self'; connect-src 'self';", "default-src 'none'; img-src data:; script-src " + hash(js) + "; style-src " + hash(css) + ";")
   .replace('<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>', () => '<style>' + css + '</style>')
-  .replace('</main>', () => '</main><details><summary>Third-party licenses</summary><pre>' + licenses + '</pre></details>')
+  .replace('</main>', () => `</main><details><summary>Third-party licenses</summary><p><a href="${source}" target="_blank" rel="noopener noreferrer">Firmware source and build instructions</a></p><pre>` + licenses + '</pre></details>')
   .replace('</body>', () => '<script>' + js + '</script></body>');
 await writeFile('dist/index.html', page);
 console.log('Built USB installer', images.at(-1).sha256);

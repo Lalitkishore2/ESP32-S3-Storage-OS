@@ -36,6 +36,8 @@ jobs:
         run: python scripts/test_volumes.py
       - name: Test NTFS reads on disposable images
         run: python scripts/test_ntfs.py
+      - name: Test direct NTFS writes and rejected mounts
+        run: python scripts/test_direct_ntfs.py
       - name: Build both firmware profiles
         run: pio run -e esp32-s3-devkitc-1 -e usb-inspect
       - name: Compile the separate USB image diagnostic

@@ -69,7 +69,16 @@ Both network modes start with dashboard writes disabled. The installer and UART 
 | FAT12 / FAT16 / FAT32 | Browse, download and optional writes |
 | exFAT | Experimental read/write on compatible volumes, with a read-only fallback |
 | ext4 | Experimental reads on selected layouts. Writes require a compatible clean, journal-free volume |
-| NTFS | Read ordinary files. Save inside an optional [8 MiB workspace](docs/STORAGE.md#ntfs-workspace) on compatible NTFS sticks. |
+| NTFS | Read ordinary files. Experimental [direct writes](docs/STORAGE.md#direct-ntfs-writes) on compatible data sticks. The older [workspace](docs/STORAGE.md#ntfs-workspace) remains optional. |
+
+### Use ordinary NTFS files in Windows and Storage OS
+
+1. Use a backed-up NTFS 3.1 data stick with 512-byte sectors and 4 KiB clusters. Close open files and safely eject it from Windows.
+2. Connect the stick to **USB** on the ESP32-S3. Sign in and check the volume name, size and format before selecting **Enable writes**.
+3. Upload a new file or create a folder. Files are stored directly on the NTFS volume. You do not need `HUBSTORE.IMG` or a running laptop.
+4. Choose **Eject USB** and wait for confirmation before moving the stick to Windows. Open the files normally in File Explorer.
+
+If the board refuses writes, use Windows to check the volume and safely eject it again. The driver rejects dirty or hibernated volumes. Protected enclosures stay read-only. Avoid system disks. Directory moves and in-place overwrites are unsupported. See [tested operations](docs/VALIDATION.md) and [NTFS-3G source and licenses](src/filesystems/ntfs3g/PORT.md).
 
 The firmware mounts one volume per board and never formats a drive automatically. A 32 GB stick can expose a much smaller boot partition. Compare **Physical device** and **Mounted volume** before enabling writes. Uploads are limited to 64 MiB, and directory listings show up to 256 entries. [Full limits and protected enclosures](docs/STORAGE.md)
 

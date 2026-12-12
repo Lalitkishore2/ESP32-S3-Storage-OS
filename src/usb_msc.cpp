@@ -1,6 +1,7 @@
 #include "usb_msc.h"
 #include "usb_startup.h"
 #include "filesystems/volume.h"
+#include "filesystems/nt_volume.h"
 #include "ntfs_reader.h"
 #include "config.h"
 #include "mm_manager.h"
@@ -56,11 +57,11 @@ static bool transfer(bool write, void* data, uint32_t at, uint32_t n) {
     }
     return true;
 }
-bool usb_read_only() { return s_ntfs || (special && !rw); }
+bool usb_read_only() { return (s_ntfs || special) && !rw; }
 
 bool usb_open_workspace() {
     UsbStorageLock lock;
-    if (!lock || !is_usb_mounted() || !s_ntfs || !specs.format || strcmp(specs.format, "NTFS") ||
+    if (!lock || !is_usb_mounted() || !s_ntfs || rw || !specs.format || strcmp(specs.format, "NTFS") ||
         UsbStartup::protectedId((uint32_t(specs.vendor) << 16) | specs.product)) return false;
     uint32_t first, count;
     if (!s_reader.workspace(first, count) || !is_usb_mounted() ||
@@ -82,6 +83,36 @@ bool usb_open_workspace() {
 }
 
 bool usb_set_write(bool on) {
+    if (s_ntfs) {
+        if (rw==on) return true;
+        if (!is_usb_mounted() || !specs.write_capable) return false;
+        if (on) {
+            volume_start=s_reader.start_sector();
+            volume_count=s_reader.capacity()/512;
+            if (!nt_volume_begin(volume_count,transfer)) {
+                volume_count=volume_start=0;
+                issue.store("NTFS write mount refused. Check the volume in Windows and eject it safely.");
+                return false;
+            }
+            issue.store("");
+            rw=true;
+            return true;
+        }
+        if (mm_is_ready() && !mm_flush_all()) return false;
+        rw=false;
+        const bool closed=nt_volume_end();
+        volume_count=volume_start=0;
+        // Refresh the MFT run list after the writer has grown the volume's metadata.
+        if (!closed || !is_usb_mounted() || s_reader.mount([](uint32_t sector,void* data) {
+            return scsi_cmd_read10(s_device,static_cast<uint8_t*>(data),sector,1,512)==ESP_OK;
+        },specs.device_bytes/512)!=NtfsReader::Probe::Ntfs) {
+            issue.store("Could not close NTFS cleanly. Check drive before reuse.");
+            s_mounted_device.store(nullptr);
+            s_state.store(UsbState::Fault);
+            return false;
+        }
+        return true;
+    }
     if (!special) return !on || !s_ntfs;
     if (rw==on) return true;
     if (on && !can_write) return false;
@@ -196,7 +227,7 @@ static void descriptor(char (&out)[49], const wchar_t (&in)[MSC_STR_DESC_SIZE]) 
     }
     out[n] = 0;
 }
-NtfsReader* usb_ntfs() { return s_ntfs ? &s_reader : nullptr; }
+NtfsReader* usb_ntfs() { return s_ntfs && !rw ? &s_reader : nullptr; }
 
 UsbStorageLock::UsbStorageLock()
     : locked_(s_storage_lock && xSemaphoreTakeRecursive(s_storage_lock, pdMS_TO_TICKS(2000)) == pdTRUE) {}
@@ -237,7 +268,7 @@ static bool release_device() {
     if (s_teardown_failed) return false;
     s_mounted_device.store(nullptr);
     s_capacity_valid = false;
-    if (special && !volume_end()) {
+    if ((s_ntfs && rw && !nt_volume_end()) || (special && !volume_end())) {
         s_teardown_failed=true;
         s_state.store(UsbState::Fault);
         return false;
@@ -480,6 +511,7 @@ static void mount_device(uint8_t address) {
         s_ntfs = true;
         s_total = s_reader.capacity();
         specs.format = probe == NtfsReader::Probe::Exfat ? "exFAT" : "NTFS";
+        specs.write_capable=!protectedBridge && !exfat && s_reader.cluster_bytes()==4096;
         specs.cluster_bytes = s_reader.cluster_bytes();
         specs.start_sector = s_reader.start_sector();
     } else if (probe == NtfsReader::Probe::FatCandidate) {
