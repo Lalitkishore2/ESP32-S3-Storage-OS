@@ -6,11 +6,11 @@ Use a unique dashboard ID and password on a trusted local network. The board cho
 
 The main HTTP service runs on core 0. A cooperative worker on core 1 sleeps until requested. FreeRTOS and USB tasks continue to run. The CPU requests 240 MHz. Idle cores are available to the scheduler.
 
-1. Open the dashboard and choose **Start integrated**. The sample reads BOOT on GPIO 0 once a second. Avoid holding BOOT during reset. The console keeps the latest 12 lines in RAM.
+1. Open the dashboard and choose **Start integrated**. The standard build reads BOOT on GPIO 0 once a second. Avoid holding BOOT during reset. The console keeps the latest 12 lines in RAM.
 2. Open **Live project** on port 8080 in the same browser, using the same hostname. It shares the signed-in session. The viewer shows GPIO samples and project logs. It does not serve untrusted HTML from a drive.
 3. Connect supported media to native USB. Use **Read in project** beside a file. The worker reads up to 512 bytes with StorageReader and logs the byte count and FNV-1a checksum. This is a diagnostic checksum. File handles and the USB lifecycle share a recursive lock. Transfers serialize disk access, and long transfers can cause a busy response.
 4. Select **Stop project** to release project resources without rebooting. The UART command STORAGE also requests a stop. Normal resets resume a saved profile from NVS. A panic or watchdog recovery boot skips automatic start and attempts to clear it.
-5. Shared Wi-Fi starts read-only. Enable writes physically over COM for a backed-up FAT volume. Select files for sequential upload, move, delete or download. The browser may request permission for multiple downloads. Direct download streams a single file. Batch downloads buffer individual files in browser memory. Operations stop on failure and earlier successful changes remain. Verify completed transfers before ejecting.
+5. Shared Wi-Fi starts read-only. Enable changes over COM only on [supported, backed-up volumes](STORAGE.md). Select files for sequential upload, move, delete or download. The browser may request permission for multiple downloads. Direct download streams a single file. Batch downloads buffer individual files in browser memory. Operations stop on failure and earlier successful changes remain. Verify completed transfers before ejecting.
 
 ### USB profiles
 
@@ -58,7 +58,9 @@ Slot 1 replaces slot 0 at runtime. USB Inspect initializes the storage SDK and r
 
 Use disposable media and verify which partition mounted before enabling writes. A bootable USB stick may expose only its small boot volume. The dashboard does not select arbitrary partitions. No automatic repartitioning or formatting is performed.
 
-## Two-board verification, 12 December 2026
+## Earlier GPIO and FAT boot-volume tests
+
+For the current build, see [the latest mode checks](VALIDATION.md).
 
 Both N16R8 boards passed storage, integrated and standalone switching. The GPIO monitor resumed after a UART reset. Edge showed live telemetry on port 8080 and a separate authenticated file manager. An incorrect image digest was rejected. USB Inspect started in slot 1, stayed there after reset, returned over UART, and launched again via the approved image action. Both boards finished in slot 0 at 240 MHz.
 

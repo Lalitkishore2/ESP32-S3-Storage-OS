@@ -176,11 +176,13 @@ void poll_provisioning() {
                 Serial.flush();
                 ESP.restart();
             } else Serial.println("[APP] Refused. Stop the project and check the image.");
+        } else if (complete && !strncmp(line, "LINUX SECTOR ", 13)) {
+            usb_inspect_sector(line+13);
         } else if (complete && !strcmp(line, "STORAGE")) {
             Serial.println(project_stop() ? "[APP] Storage requested." : "[APP] Busy.");
         } else if (complete && (!strcmp(line, "WRITE ON") || !strcmp(line, "WRITE OFF"))) {
             bool enable = !strcmp(line, "WRITE ON");
-            if (!project_enable_write(enable)) Serial.println("[APP] Mount FAT media first.");
+            if (!project_enable_write(enable)) Serial.println("[APP] This volume cannot change write mode.");
             else Serial.println(enable ? "[APP] Writes enabled for this mount." : "[APP] Writes disabled.");
         } else if (complete && (named || !strncmp(line, "STA\t", 4) || !strncmp(line, "PUBLIC\t", 7))) {
             const bool public_read = line[0] == 'P' || line[0] == 'G';

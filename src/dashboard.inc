@@ -252,15 +252,19 @@ function driveDetails(s){
   $('driveTitle').textContent=s.format+' · '+(s.model||'USB mass storage');
   const metrics=[['Manufacturer',s.manufacturer||'Not reported'],['USB VID : PID',s.usbId],
     ['Physical device',capacity(s.deviceBytes)],['Mounted volume',capacity(s.capacity)],
-    ['Free space',s.readOnly?'Unknown':capacity(s.free)],['Sector size',s.sectorBytes+' B'],
+    ['Free space',s.readOnly&&!s.writeCapable?'Unknown':capacity(s.free)],['Sector size',s.sectorBytes+' B'],
     ['Cluster size',s.clusterBytes+' B'],['Start sector',s.startSector],
     ['Dashboard access',s.writable?'Read and write':'Read only']];
+  if(s.usbDiagnostics)metrics.push(['USB startup',s.usbDiagnostics]);
   if(s.layout)metrics.push(['Partition map · type @ start + sectors',s.layout]);
   $('driveStats').replaceChildren(...metrics.map(([key,val])=>{
     const box=document.createElement('div'),k=document.createElement('dt'),v=document.createElement('dd');
     k.textContent=key;v.textContent=val;box.append(k,v);return box;
   }));
-  $('volumeWarning').textContent=s.deviceBytes&&s.capacity<s.deviceBytes*.8?
+  const linux=/\b83 @ (\d+) \+ (\d+)/.exec(s.layout||'');
+  $('volumeWarning').textContent=linux&&Number(linux[1])!==s.startSector?
+    'Linux partition · '+capacity(Number(linux[2])*512)+' · not mounted. Type 83 does not identify a filesystem. Inspect with LINUX SECTOR 0 over COM.':
+    s.deviceBytes&&s.capacity<s.deviceBytes*.8?
     'Only part of this device is mounted. Check the volume before enabling writes.':'';
 }
 async function status(){
@@ -289,12 +293,13 @@ async function status(){
   $('hint').textContent=s.usbState==='ejected'?'Safe to unplug the drive.':
     (s.usbState==='device_not_ready'||s.usbState==='mount_failed')&&s.usbIssue?s.usbIssue:
     s.usbState==='device_not_ready'?'Check the enclosure and its power supply.':
-    s.usbState==='mount_failed'?'Check the filesystem. Use FAT, or compatible read-only NTFS or exFAT.':
+    s.usbState==='mount_failed'?'Check the filesystem. Use FAT, or compatible NTFS, exFAT or ext4.':
     s.usbState==='mounting'?'Waiting for the drive to become ready.':
     'No USB storage detected. Use native USB for data and COM for power. For hard disks, use a separately powered enclosure.';
+  if(!mounted&&s.usbDiagnostics)$('hint').textContent+=' · '+s.usbDiagnostics;
   $('actions').hidden=$('eject').hidden=guest;
   $('mkdir').hidden=$('uploads').hidden=$('moves').hidden=$('deletes').hidden=!writable;
-  $('permission').textContent=station&&!guest&&!writable&&!readOnly?'To enable FAT writes for this mount, send WRITE ON over COM at 115200 baud.':'';
+  $('permission').textContent=mounted&&!guest&&!writable&&s.writeCapable?'To enable writes for this mount, send WRITE ON over COM at 115200 baud.':'';
   document.title=s.device+' | Storage Hub';
   const metrics=[['Login ID',s.login],['IP address',s.ip],['Local address',s.station?s.device+'.local':s.device],['Storage CPU',s.cpuMHz+' MHz'],['Flash',mib(s.flash)],['Free internal heap',s.heap.toLocaleString()+' B'],
     ['Largest heap block',s.largestHeap.toLocaleString()+' B'],['Free PSRAM',mib(s.freePsram)+' of '+mib(s.psram)],

@@ -11,3 +11,6 @@ include/ota_trust.h
 
 installer/node_modules/
 installer/dist/
+
+__pycache__/
+*.py[cod]

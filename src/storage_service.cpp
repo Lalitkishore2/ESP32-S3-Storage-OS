@@ -101,7 +101,7 @@ StagedStorageFile::~StagedStorageFile() {
 StorageStatus StagedStorageFile::open(const char* path) {
     if (!lock_) return StorageStatus::Busy;
     if (!is_usb_mounted()) return StorageStatus::Unmounted;
-    if (usb_ntfs()) return StorageStatus::ReadOnly;
+    if (usb_read_only()) return StorageStatus::ReadOnly;
     if (fd_ >= 0 || temporary_[0]) return StorageStatus::Busy;
     if (!sanitize_storage_user_path(path, destination_, sizeof(destination_), false)) {
         return StorageStatus::InvalidPath;

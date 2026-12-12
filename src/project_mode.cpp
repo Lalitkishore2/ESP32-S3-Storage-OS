@@ -214,7 +214,7 @@ bool project_read(const char* path) {
 
 bool project_enable_write(bool enable) {
     UsbStorageLock lock;
-    if (enable && (!lock || !is_usb_mounted() || usb_ntfs())) return false;
+    if (!lock || (enable && !is_usb_mounted()) || !usb_set_write(enable)) return false;
     enabled_generation.store(enable ? usb_media_generation() : 0);
     return true;
 }

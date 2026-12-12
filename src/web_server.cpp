@@ -251,21 +251,23 @@ esp_err_t stats(httpd_req_t* req) {
     const uint64_t total = lock ? get_usb_total_bytes() : 0;
     const uint64_t free = lock ? get_usb_free_bytes() : 0;
     const auto drive = lock ? usb_specs() : StorageSpecs{};
-    char json[1536];
+    char diagnostics[144];
+    usb_diagnostics(diagnostics,sizeof(diagnostics));
+    char json[1792];
     const int length = snprintf(json, sizeof(json),
              "{\"format\":\"%s\",\"manufacturer\":\"%s\",\"model\":\"%s\",\"usbId\":\"%04x:%04x\","
              "\"deviceBytes\":%" PRIu64 ",\"sectorBytes\":%u,\"clusterBytes\":%u,\"startSector\":%u,"
-             "\"layout\":\"%s\",\"usbIssue\":\"%s\",\"generation\":%u,\"writable\":%s,\"guest\":%s,\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
+             "\"writeCapable\":%s,\"layout\":\"%s\",\"usbIssue\":\"%s\",\"usbDiagnostics\":\"%s\",\"generation\":%u,\"writable\":%s,\"guest\":%s,\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
              ",\"flash\":%u,\"heap\":%u,\"largestHeap\":%u,\"psram\":%u,"
              "\"freePsram\":%u,\"largestPsram\":%u,\"pages\":%u,\"dirty\":%u,"
              "\"hits\":%u,\"misses\":%u,\"resetReason\":%d,\"uptime\":%lu,\"slot\":\"%s\",\"ota\":\"%s\"}",
              drive.format ? drive.format : "Unknown", drive.manufacturer, drive.model,
              unsigned(drive.vendor), unsigned(drive.product), drive.device_bytes,
              unsigned(drive.sector_bytes), unsigned(drive.cluster_bytes), unsigned(drive.start_sector),
-             drive.layout, usb_issue(), unsigned(usb_media_generation()), lock && is_usb_mounted() && !usb_ntfs() && !public_read &&
+             drive.write_capable ? "true":"false", drive.layout, usb_issue(), diagnostics, unsigned(usb_media_generation()), lock && is_usb_mounted() && !usb_read_only() && !public_read &&
              (!station_session || project_can_write()) ? "true" : "false",
              public_read ? "true" : "false", account, (station_session ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
-             getCpuFrequencyMhz(), station_session ? WiFi.getHostname() : WiFi.softAPSSID().c_str(), is_usb_mounted() ? "true" : "false", lock && usb_ntfs() ? "true" : "false", station_session ? "true" : "false", usb_mount_state(), total, free,
+             getCpuFrequencyMhz(), station_session ? WiFi.getHostname() : WiFi.softAPSSID().c_str(), is_usb_mounted() ? "true" : "false", lock && usb_read_only() ? "true" : "false", station_session ? "true" : "false", usb_mount_state(), total, free,
              ESP.getFlashChipSize(), ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
              ESP.getPsramSize(), ESP.getFreePsram(), ESP.getMaxAllocPsram(),
              cache.used_pages, cache.dirty_pages, cache.hits, cache.misses,
@@ -505,7 +507,7 @@ esp_err_t change_file(httpd_req_t* req) {
     UsbStorageLock lock;
     if (!lock || !is_usb_mounted()) return reject(req, "503 Service Unavailable", "Storage unavailable.");
     if (!writable_mount(req)) return ESP_FAIL;
-    if (usb_ntfs()) return storage_failure(req, StorageStatus::ReadOnly);
+    if (usb_read_only()) return storage_failure(req, StorageStatus::ReadOnly);
     char path[280];
     if (!user_path(req, "path", path)) return reject(req, "400 Bad Request", "Invalid path.");
     bool success;

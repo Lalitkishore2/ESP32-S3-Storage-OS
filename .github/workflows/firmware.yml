@@ -23,7 +23,7 @@ jobs:
         run: |
           python -m pip install platformio==6.2.0
           sudo apt-get update
-          sudo apt-get install -y cppcheck ntfs-3g exfatprogs
+          sudo apt-get install -y cppcheck ntfs-3g exfatprogs e2fsprogs
       - name: Check firmware source and dashboard
         run: |
           python scripts/check_credentials.py
@@ -32,6 +32,8 @@ jobs:
           cppcheck --platform=unix32 --enable=warning,performance,portability --std=c++17 --error-exitcode=1 -I include src/main.cpp src/project_mode.cpp src/mm_io.cpp src/mm_manager.cpp src/mm_page_table.cpp src/ota_update.cpp src/storage_hub_app.cpp src/storage_path.cpp src/storage_service.cpp src/usb_msc.cpp src/ntfs_reader.cpp src/web_server.cpp src/examples/usb_inspect.cpp
       - name: Run native tests with sanitizers
         run: python scripts/test_native.py
+      - name: Test exFAT and ext4 on disposable images
+        run: python scripts/test_volumes.py
       - name: Test NTFS reads on disposable images
         run: python scripts/test_ntfs.py
       - name: Build both firmware profiles

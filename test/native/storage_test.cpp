@@ -1,3 +1,4 @@
+#include "usb_startup.h"
 #include "ntfs_reader.h"
 #include "mm_io.h"
 #include "mm_manager.h"
@@ -18,6 +19,7 @@ static uint32_t generation = 1;
 static bool fail_sync;
 static NtfsReader* reader;
 NtfsReader* usb_ntfs() { return reader; }
+bool usb_read_only() { return reader != nullptr; }
 bool is_usb_mounted() { return mounted; }
 uint32_t usb_media_generation() { return generation; }
 UsbStorageLock::UsbStorageLock() : locked_(true) {}
@@ -175,7 +177,34 @@ static void test_file_service() {
     assert(file.close() == StorageStatus::Ok);
 }
 
+static void test_usb_startup() {
+    using namespace UsbStartup;
+    assert(protectedId(0x152d0578) && protectedId(0x0bc2ab24) && !protectedId(0x090c1000));
+    uint8_t packet[31];
+    uint8_t inquiry[21]={'U','S','B','C', 1,0,0,0, 36,0,0,0, 128,0,12, 0x12,0,0,0,36,0};
+    assert(prepareCommand(packet,inquiry) && packet[14]==6 && packet[19]==36);
+    for (unsigned i=21;i<31;i++) assert(packet[i]==0);
+    uint8_t read[25]={'U','S','B','C', 2,0,0,0, 0,2,0,0, 128,0,12, 0x28,0,0,0,0,1,0,0,1,0};
+    assert(prepareCommand(packet,read) && packet[14]==10 && packet[23]==1);
+    for (unsigned i=25;i<31;i++) assert(packet[i]==0);
+    read[15]=0xff;
+    assert(!prepareCommand(packet,read));
+    assert(retry(1, 3000, noSense, true));
+    assert(!retry(1, 3000, noSense, false));
+    assert(retry(2, 10000, 0x020401, false)); // becoming ready
+    assert(retry(2, 10000, 0x062900, false)); // unit attention
+    assert(!retry(1, 1000, 0x023a00, true)); // no medium
+    assert(!retry(1, 1000, 0x020403, true)); // intervention required
+    assert(!retry(1, 1000, 0x031100, true)); // medium error
+    assert(!retry(1, 1000, 0x044400, true)); // hardware error
+    assert(!retry(1, 1000, 0x052000, true)); // illegal command
+    assert(!retry(limit, 10000, 0x020401, true));
+    assert(!retry(2, budget, 0x020401, true));
+    assert(backoff(1)==1000 && backoff(2)==2000 && backoff(6)==3000);
+}
+
 int main() {
+    test_usb_startup();
     test_paths();
     test_page_table();
     test_disk_records();

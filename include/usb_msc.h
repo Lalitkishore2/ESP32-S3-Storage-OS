@@ -22,9 +22,13 @@ bool usb_msc_init();
 class NtfsReader;
 // Access only while holding UsbStorageLock.
 NtfsReader* usb_ntfs();
+bool usb_read_only();
+bool usb_set_write(bool on);
+void usb_inspect_sector(const char* offset);
 bool is_usb_mounted();
 const char* usb_mount_state();
 const char* usb_issue();
+void usb_diagnostics(char* out, size_t size);
 bool usb_eject();
 uint32_t usb_media_generation();
 uint64_t get_usb_total_bytes();
@@ -32,6 +36,7 @@ uint64_t get_usb_free_bytes();
 void invalidate_usb_capacity();
 
 struct StorageSpecs {
+    bool write_capable;
     uint64_t device_bytes;
     uint32_t sector_bytes, cluster_bytes, start_sector;
     uint16_t vendor, product;

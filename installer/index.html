@@ -42,7 +42,7 @@
 <p>For boards with 16 MB flash and 8 MB octal PSRAM. Select the USB port of the board you want to install.</p>
 <div class="build"><b>Storage Hub</b><code id="version"></code></div>
 <label>Integrated firmware (optional)<input type="file" id="integrated" accept=".bin"></label>
-<p class="hint">Leave empty for standard Storage OS. To run your Arduino project alongside storage, <a href="https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/blob/codex/storage-os-overhaul/docs/IMPORT.md" target="_blank" rel="noopener noreferrer">build a local copy</a> and select its .integrated.bin. Use only trusted projects. Keep this file for USB recovery.</p>
+<p class="hint">Leave empty for standard Storage OS. To run your Arduino project alongside storage, <a href="https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/blob/main/docs/IMPORT.md" target="_blank" rel="noopener noreferrer">build a local copy</a> and select its .integrated.bin. Use only trusted projects. Keep this file for USB recovery.</p>
 <label class="check"><input type="checkbox" id="setup">Set Wi-Fi and dashboard login during installation</label>
 <div id="inline"></div>
 <label class="check"><input type="checkbox" id="consent">I have backed up my code. Flashing replaces the current program and partition layout. Settings and old data may remain.</label>
@@ -72,8 +72,8 @@
 <div id="program" hidden>
 <h2>Storage &amp; projects</h2>
 <p>Start integrated mode on the board dashboard for simultaneous project and file access. Stop the project before installing standalone firmware.</p>
-<h3>FAT file management</h3>
-<p>On a trusted network with a signed-in dashboard, enable file changes for the current FAT mount only. Finish transfers before using COM. Disconnecting the drive or restarting revokes access.</p>
+<h3>USB file management</h3>
+<p>On a trusted network with a signed-in dashboard, enable file changes for the current supported volume only. NTFS and protected enclosures remain read-only. Finish transfers before using COM. Disconnecting the drive or restarting revokes access.</p>
 <button id="enableWrites">Enable writes</button><button id="disableWrites">Make read-only</button>
 <h3>Standalone program</h3>
 <p class="hint">If you installed an integrated image, first select that same image under Install. The installer checks slot 0 before changing slot 1 or returning to Storage OS.</p>

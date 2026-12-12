@@ -235,9 +235,9 @@ async function configure(save, digest, permission) {
         if (line.includes('Invalid settings') || line.includes('USB busy')) throw Error('Board could not save settings.');
         if (line.includes('[NET] Settings saved.')) saved = true;
         if (permission && sent && line.startsWith('[APP]')) {
-          if (line.includes('Writes enabled') && permission === 'ON') message('Writes enabled for this FAT mount. Refresh the dashboard.');
+          if (line.includes('Writes enabled') && permission === 'ON') message('Writes enabled for this volume. Refresh the dashboard.');
           else if (line.includes('Writes disabled') && permission === 'OFF') message('Shared Wi-Fi writes disabled.');
-          else throw Error('Access unchanged. Check the FAT drive and firmware.');
+          else throw Error('Access unchanged. Check the drive format and write support.');
           return;
         }
         if (digest && sent && line.startsWith('[APP]')) {
@@ -256,7 +256,7 @@ async function configure(save, digest, permission) {
         if (permission) {
           if (sent) continue;
           if (ip === 'offline') throw Error('Connect the board to Wi-Fi first.');
-          if (!confirm('Set Wi-Fi writes '+permission+' for '+user+' on hub-'+mac+'? Only use backed-up FAT media on a trusted network.')) {
+          if (!confirm('Set Wi-Fi writes '+permission+' for '+user+' on hub-'+mac+'? Only use backed-up media on a trusted network.')) {
             message('No access changes requested.');
             return;
           }

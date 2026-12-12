@@ -1,132 +1,91 @@
-# ESP32-S3 Storage Hub
+# ESP32-S3 Storage OS
 
-Firmware for an ESP32-S3 N16R8 with one USB mass-storage drive. It provides an authenticated hotspot dashboard, binary file streaming, staged uploads, logical USB eject, PSRAM-backed pages, and optional signed OTA. A separate UART example demonstrates the storage SDK.
+Share a USB drive over local Wi-Fi and run an Arduino project on the same ESP32-S3. Use the browser dashboard to manage files, view storage details and interact with the running project.
 
-## Import a PlatformIO project
+**[Open the USB installer](https://lalitkishore2.github.io/ESP32-S3-Storage-OS/)** · [Import a PlatformIO project](docs/IMPORT.md) · [Build from source](docs/BUILD.md) · [Feature status](docs/EVOLUTION.md)
 
-On Windows, run `.\Import-Project.ps1` from this checkout. Choose a trusted Arduino ESP32 project's `platformio.ini`. The helper builds a separate combined firmware and opens Explorer and the USB installer. Select the generated `.integrated.bin` under **Install → Integrated firmware**. See [source compatibility and terminal controls](docs/IMPORT.md).
+[![Firmware and storage tests](https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/actions/workflows/firmware.yml/badge.svg?branch=main)](https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/actions/workflows/firmware.yml)
 
-## Choose a mode
+## Choose how to run your project
 
-| Mode | How to start | Access while running |
+| Mode | What runs | What stays available |
 | --- | --- | --- |
-| Storage | Normal boot or **Stop project** | File manager and cache. The project task sleeps. |
-| Integrated | **Start integrated** or run a USB profile | Files stay online on port 80. Project telemetry runs on port 8080. |
-| Standalone | Install a trusted slot 1 application over COM. Later use **Start standalone** with storage unplugged. | The application controls the board. Return through the application or COM. |
+| **Storage** | Storage OS in slot 0 | File manager, drive details and system telemetry |
+| **Integrated** | Storage OS plus one compiled project on core 1 | File manager on port 80, dashboard console and live view on port 8080 |
+| **Standalone** | A separate firmware image in slot 1 | Only the services that app starts. Return to slot 0 for the Storage OS dashboard |
 
-See [project development, USB profiles and recovery](docs/MODES.md).
+Choose **Integrated** if you want to use files while your project runs. The standard build includes a GPIO monitor. An imported build replaces the monitor with your sketch.
 
-[Project history, test coverage and next priorities](docs/EVOLUTION.md)
+## Connect the board
 
-## Two drives on shared Wi-Fi
+Use an **ESP32-S3 N16R8** with 16 MiB flash, 8 MiB octal PSRAM and separate USB and serial connectors. Follow the printed labels. Port positions vary by board.
 
-Use one native USB storage port per board. COM connects to the USB-to-serial bridge for programming and power. This firmware mounts one volume per board and does not support hubs. Use **Open another board** to open the storage.local chooser in a separate tab. Choose a different board ID and sign in there. If local name resolution is unavailable, open each board's IP address directly. Each board has independent permissions, eject controls and project state.
+| Connector | Connect to | Purpose |
+| --- | --- | --- |
+| **COM / UART** | Computer with a USB data cable | Installation, provisioning, power and serial recovery |
+| **USB / OTG** | One USB mass-storage device through a host adapter | Drive access through GPIO19 and GPIO20 |
 
-The drive panel lists MBR entries as hexadecimal type, starting sector and sector count. A small boot partition on a large stick can explain a capacity mismatch. The remaining space may belong to other partitions. Never repartition a drive without a verified backup.
+Start with a backed-up FAT32 stick. Leave it unplugged during installation. For spinning disks, use independently powered storage. If a drive clicks, beeps or repeatedly stops spinning, disconnect it. [Drive compatibility and power](docs/STORAGE.md)
 
-## USB filesystem support
+## Install and sign in
 
-Use FAT32 for saving files. The dashboard identifies the mounted FAT variant, NTFS or exFAT, reports physical drive and mounted volume sizes separately, and shows current write access. Experimental NTFS and exFAT support allows browsing and downloading ordinary files. The dashboard labels both as read-only and disables changes. The firmware uses a sector reader without registering a writable filesystem for either format. It does not check Windows ACLs. Anyone with dashboard credentials can read accessible files, so use only media you intend to share.
+1. **Back up the board.** Installation replaces the bootloader, partition table, boot selection and slot 0 firmware. Saved settings can survive installation. For older layouts, read [migration and recovery](docs/MIGRATION.md) first.
+2. **Connect COM** and close any serial monitor. Open the [installer](https://lalitkishore2.github.io/ESP32-S3-Storage-OS/) in desktop Chrome or Edge. If the port is missing, check the data cable and USB serial driver.
+3. **Configure Wi-Fi.** Select **Set Wi-Fi and dashboard login during installation**. Enter a 2.4 GHz network, a unique board ID such as `office`, and a unique dashboard password. Confirm the passwords. Select **Make this the main board** on only one board per network.
+4. **Choose USB port & install.** Leave **Integrated firmware** empty for the standard build. Verify the board identity in the overwrite prompt. Wait for flash verification and the board's IP address.
+5. **Open the dashboard** from a device on the same network. Use the IP address shown by the installer or the addresses below. If you missed the address, use **Wi-Fi → Find dashboard over USB** with storage unplugged.
+6. **Connect the drive** to native USB. Check the format, mounted capacity and access level. Try downloading a file. Use **Eject USB** and wait for confirmation before unplugging.
 
-- Requires USB mass storage with 512-byte logical sectors and a capacity below 2 TiB.
-- The reader supports standalone NTFS or exFAT, the first matching MBR type 07 partition, or the first matching Microsoft Basic Data partition on a standard GPT with 128-byte entries. EFI partitions are skipped on GPT.
-- Use exact filenames. The reader limits record and index sizes to 4 KiB and names to 255 UTF-8 bytes. It skips system files, reparse points, sparse, compressed and encrypted files, DOS aliases and names with surrogate pairs. Complex extents and large directory trees may fail. Existing listing and transfer limits apply. NTFS and exFAT free space is unknown.
-- Experimental exFAT reads require a clean version 1.0 volume with one FAT and a valid main boot checksum. The reader handles contiguous and chained data, uses exact names and limits directory scans to 2 MiB. It skips system entries and unsupported names. Install exfatprogs to include a disposable formatted image in the native tests.
-- BitLocker volumes, ext4 and APFS are unsupported. The reader does not repair filesystems or replay journals. Safely eject media from the computer before use.
+> **Privacy** — Leaving the dashboard password blank enables anonymous browsing and downloads. HTTP traffic is unencrypted. Use a trusted local network and keep the dashboard off the public internet. [Security and signed OTA](SECURITY.md)
 
-Run `python3 scripts/test_ntfs.py` on Linux with g++, sanitizers and ntfs-3g utilities. It builds disposable file images in a temporary directory. No hardware disk is needed.
+The hosted installer follows the published Pages release. For the exact firmware from a particular `main` commit, use that commit's `storage-hub-web-installer` [Actions artifact](https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/actions/workflows/firmware.yml) or [build it locally](docs/BUILD.md#local-browser-installer).
 
-## Browser installation
+## Find your board
 
-[Open the USB installer](https://lalitkishore2.github.io/ESP32-S3-Storage-OS/)
+| Destination | Address |
+| --- | --- |
+| Board chooser | [storage.local](http://storage.local/) |
+| Main board directly | [storage.local/dashboard](http://storage.local/dashboard) |
+| Secondary board with ID `office` | [storage-office.local](http://storage-office.local/) |
+| Without local name resolution | `http://<board-IP>/dashboard` |
 
-1. Open the released `index.html` in desktop Chrome or Edge, either locally or on a trusted HTTPS site. The installer includes the flasher and firmware. Users do not need PlatformIO, Node or Python. Windows must recognize the USB serial bridge. See [Web Serial](https://developer.chrome.com/docs/capabilities/serial) and [esptool-js](https://github.com/espressif/esptool-js).
-2. Remove external media, back up the board and connect its UART port using a USB data cable. Close serial monitors. Confirm N16R8 compatibility and the MAC address before installing. Installation rewrites the bootloader, partition table, OTA selection and app0. It leaves NVS in place. It does not securely wipe a used board.
-3. Select **Set Wi-Fi and dashboard login during installation** before flashing, or use **Wi-Fi** afterwards. Choose a different login ID per board (1–20 lowercase letters, digits or internal hyphens) and a unique dashboard password. Enter each password twice. Blank Wi-Fi credentials mean an open network. Leaving both dashboard passwords empty explicitly enables anonymous read access.
-4. On just one board select **Make this the main board**. Visit `http://storage.local/`, enter the target ID, then enter your password on that board. The selected ID is filled in automatically. Use **Sign out** when finished. For example, a secondary board named `office` uses `http://storage-office.local/`. The main board's own dashboard is at `http://storage.local/dashboard`. The chooser constructs the destination from the ID. It has no directory of passwords and cannot detect duplicate IDs. Check the destination before signing in.
-5. Use **Find dashboard over USB** for the DHCP address if multicast is unavailable. Use the direct IP from the hotspot phone if peers cannot communicate. Older settings retain the MAC-based hostname and `admin` until reconfigured. Anyone with physical UART access can change the credentials. Settings persist in unencrypted NVS.
+The chooser routes the ID to the selected board. Sign in there. Each board has its own session and drive. Use **Open another board** for a second tab. If your hotspot isolates clients, try the hotspot phone's browser or a network that allows devices to communicate.
 
-### Switch programs over COM
+## Manage files
 
-Safely eject and unplug drives first. Save a copy of the installer that flashed your board. **Programs** verifies the exact partition table and Storage OS image before changing boot selection. Launch the bundled USB Inspect or a trusted standalone ESP32-S3 application binary up to 4 MiB with an appended SHA-256. This resets OTA selection and replaces the slot 1 backup. Slot 0 retains Storage OS. Programs run with full device privileges and can modify either slot or settings.
+Shared Wi-Fi starts with file changes disabled. With a supported, backed-up volume mounted, sign in and use **Programs → Enable writes** over COM. Alternatively, send `WRITE ON` at 115200 baud. Refresh the dashboard. Use `WRITE OFF`, eject, or restart to revoke permission.
 
-In USB Inspect, hold BOOT for two seconds and release, or send `r` over UART at 115200 baud. Compatible apps can call `StorageHubApp::returnToStorage()`. Otherwise use **Programs → Return to Storage OS** in the matching installer. This rewrites boot selection only. A damaged slot 0 or partition layout needs a full reinstall. Storage OS requests 240 MHz and disables Wi-Fi sleep in station mode. The dashboard reports the actual clock.
+| Filesystem | Access in this source tree |
+| --- | --- |
+| FAT12 / FAT16 / FAT32 | Browse, download and optional writes |
+| exFAT | Experimental read/write on compatible volumes, with a read-only fallback |
+| ext4 | Experimental reads on selected layouts. Writes require a compatible clean, journal-free volume |
+| NTFS | Read-only access to compatible ordinary files |
 
-Shared Wi-Fi starts with read-only file access. Signed-in operators can control projects and eject media. For backed-up FAT media only, choose **Programs → Enable writes** over COM in the installer or send `WRITE ON` at 115200 baud. Refresh the dashboard. Ejecting, changing drives, restarting or sending `WRITE OFF` revokes the permission. Guests, NTFS and exFAT stay read-only. The standalone hotspot retains FAT write support. Use a trusted network because HTTP is unencrypted.
+The firmware mounts one volume per board and never formats a drive automatically. A 32 GB stick can expose a much smaller boot partition. Compare **Physical device** and **Mounted volume** before enabling writes. Uploads are limited to 64 MiB, and directory listings show up to 256 entries. [Full limits and protected enclosures](docs/STORAGE.md)
 
-To build the single-file site after building both profiles with `pio run -e esp32-s3-devkitc-1 -e usb-inspect`, run `npm ci --prefix installer` and `npm run build --prefix installer`. Distribute only `installer/dist/index.html`. For a local preview run `python -m http.server 8765 --bind 127.0.0.1 --directory installer/dist`.
+## Run a project
 
-For manual provisioning at 115200 baud send a line containing four tab-separated fields, `STA`, the SSID (1–32 bytes), the Wi-Fi passphrase (8–63 bytes or empty for open Wi-Fi), and a dashboard password (1–63 bytes). For anonymous read access use `PUBLIC` instead of `STA` and keep the last field empty, including the final tab. Tabs, CR, LF and NUL cannot appear inside fields. The board saves settings and restarts. Send `STATUS` for the address.
+**Integrated** — Select **Start integrated**, then open **Live console & setup**. Use **Read in project** beside a file to send a sample read to the worker. **Stop project** returns to Storage mode without rebooting.
 
-## Hardware
-
-| Signal | ESP32-S3 N16R8 |
-|---|---|
-| USB D− | GPIO19 |
-| USB D+ | GPIO20 |
-| USB GND | Board GND and USB supply return |
-| USB VBUS | Current-limited 5 V source sized for the drive |
-| Programming and console | Separate USB-to-UART connection, 115200 baud |
-
-On a two-port DevKitC-1, use the connector labelled **UART** to flash and provision. Native USB OTG uses the separate data path. Check your board revision before adding USB power. Measure VBUS to GND at the host connector and expect close to 5 V under load. Provide power isolation if using an external VBUS supply so it cannot backfeed a PC. Use a backed-up FAT32 drive with 512-byte logical sectors. The firmware mounts with automatic formatting disabled. [Espressif DevKitC-1 pinout and schematic](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/)
-
-## Build and run on Windows
+To build the included serial echo example on Windows, install PlatformIO and run this from the repository root.
 
 ```powershell
-$pio = "$HOME/.platformio/penv/Scripts/pio.exe"
-$py = "$HOME/.platformio/penv/Scripts/python.exe"
-& $pio run -e esp32-s3-devkitc-1 -e usb-inspect
-& $py scripts/validate_build.py .pio/build/esp32-s3-devkitc-1 .pio/build/usb-inspect
-& $pio device list
+.\Import-Project.ps1 -Project ".\test\platformio\SerialEcho"
 ```
 
-The build pins PlatformIO Espressif32 7.0.1, Arduino-ESP32 2.0.17, and usb-host-msc 1.1.4. Validation used PlatformIO Core 6.2.0. The board config uses QIO flash and OPI PSRAM.
+Install the generated `.integrated.bin` using **Install → Integrated firmware**. Start the project and send `hello`. The console should show `Received: hello`. The importer builds a temporary copy and leaves the original project unchanged. [Compatibility and limitations](docs/IMPORT.md)
 
-1. If the board already has the old 8 MiB layout, follow [backup and migration](docs/MIGRATION.md) before uploading.
-2. Connect the board over UART. Run `& $pio run -e esp32-s3-devkitc-1 -t upload`. Append `--upload-port COMx` to select a specific port.
-3. Open the UART at 115200 with local echo disabled and Enter sending LF or CRLF. Tap RESET to see the provisioning prompt. On first boot send two distinct 16–63 character passwords, separated by one space. The first is the hotspot password, the second is the admin password. Use printable characters other than whitespace and choose unique values per device. Firmware stores them in NVS.
-4. Join the `hub-xxxxxxxxxxxx` hotspot named on UART and open `http://192.168.4.1/`. Sign in as `admin`.
-5. Use **Eject USB** before removing the drive. The release response indicates the software has closed and unmounted the drive. Persistence through power loss depends on the drive.
+**Standalone** — Stop the project, eject and unplug storage, then open **Programs** in the matching installer. Choose the bundled **USB Inspect** example or a trusted ESP32-S3 app. Installing replaces slot 1, including any OTA backup. Keep the matching installer and integrated image for recovery.
 
-The dashboard reports heap, PSRAM heap, USB free space, cache counts, reset reason, uptime and firmware slot. It supports binary upload/download, mkdir, move, delete and eject. Uploads are capped at 64 MiB and cannot overwrite existing files. Move also rejects existing destinations. Directory lists show up to 256 entries. Recursive deletion has a depth and entry budget and can partially complete.
+In USB Inspect, send `r` over UART or hold **BOOT** for two seconds and release. For an app without a return action, use **Programs → Return to Storage OS**. [Switching modes and recovery](docs/MODES.md)
 
-| Method and route | Input |
-|---|---|
-| GET `/api/stats` | System and mount telemetry |
-| GET `/api/list`, `/api/download` | `path` |
-| PUT `/api/upload` | `path` and raw binary body |
-| POST `/api/mkdir`, `/api/delete` | `path` and empty body |
-| POST `/api/move` | `path`, `destination` and empty body |
-| POST `/api/eject` | Empty body |
+## Documentation
 
-Paths are URL-encoded query values relative to the USB root. Requests must fit the framework's 512-byte URI buffer. Use HTTP Basic with the hotspot admin credentials. Changes also require `X-Storage-Request: 1`. [Security and signed OTA](SECURITY.md)
-
-## Flash layout v1
-
-| Region | Start | Size |
-|---|---:|---:|
-| Bootloader area | 0x000000 | 32 KiB |
-| Partition table | 0x008000 | 4 KiB |
-| NVS | 0x009000 | 20 KiB |
-| OTA metadata | 0x00E000 | 8 KiB |
-| App 0 | 0x010000 | 4 MiB |
-| App 1 | 0x410000 | 4 MiB |
-| Internal filesystem reserve | 0x810000 | 7.875 MiB |
-| Core-dump reserve | 0xFF0000 | 64 KiB |
-
-The exclusive end address is `0x1000000`. PlatformIO's size summary reports the 4 MiB application slot limit. The ROM UART mode provides recovery. Internal filesystem mounting and core-dump collection are future work. [Espressif partition documentation](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-guides/partition-tables.html)
-
-## SDK and verification
-
-Build `usb-inspect` to run the standalone example. Put `inspect.bin` in the drive root. The firmware reads up to 16 bytes on each mount and accepts `e` on UART to request eject. The SDK uses `StorageHubApp::begin()` and `poll()` with the shared `StorageReader` and `StagedStorageFile` APIs. Use `mm_read()` and `mm_write()` for explicitly named 4 KiB pages.
-
-```powershell
-wsl.exe --exec python3 scripts/test_native.py
-& $py scripts/check_dashboard.py
-& $py scripts/check_credentials.py
-& $py scripts/hardware_smoke.py --samples 5 --mib 1
-```
-
-The last command requires a provisioned board and a backed-up FAT32 drive. USB Full Speed has a raw line rate of 12 Mbps. The benchmark reports actual HTTP transfer measurements when run on hardware. [Espressif USB host performance notes](https://docs.espressif.com/projects/esp-iot-solution/en/latest/esp-iot-solution-en-master.pdf)
-
-See [Architecture](docs/ARCHITECTURE.md), [Audit and limitations](docs/AUDIT.md), [Build results](docs/VALIDATION.md), [Hardware tests](docs/HARDWARE_TESTS.md) and [Changelog](CHANGELOG.md). The repository currently has no top-level license. Dependencies retain their own licenses.
+| Guide | Contents |
+| --- | --- |
+| [Feature audit](docs/EVOLUTION.md) | Original design, delivered features, differences and remaining work |
+| [Build and API](docs/BUILD.md) | Windows setup, UART, local installer, flash map and HTTP routes |
+| [Architecture](docs/ARCHITECTURE.md) | USB ownership, PSRAM pages and staged writes |
+| [Validation](docs/VALIDATION.md) · [Hardware tests](docs/HARDWARE_TESTS.md) | Two-board results, offline coverage and test procedures |
+| [Changelog](CHANGELOG.md) · [Engineering audit](docs/AUDIT.md) | Release history and historical findings |

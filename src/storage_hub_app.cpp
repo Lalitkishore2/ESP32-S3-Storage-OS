@@ -18,7 +18,7 @@ void StorageHubApp::poll() {
     if (millis() - last_flush < MM_FLUSH_INTERVAL_MS) return;
     last_flush = millis();
     UsbStorageLock lock;
-    if (lock && !usb_ntfs() && mm_is_ready() && is_usb_mounted() && !mm_flush_all()) {
+    if (lock && !usb_read_only() && mm_is_ready() && is_usb_mounted() && !mm_flush_all()) {
         Serial.println("[MM] Page flush failed.");
     }
 }

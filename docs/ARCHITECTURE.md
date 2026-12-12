@@ -10,9 +10,17 @@ flowchart LR
   Files --> Lock[USB lifecycle mutex]
   Pages --> Lock
   Events[USB host and MSC event tasks] --> Lock
-  Lock --> FAT[Single FatFS VFS]
-  FAT --> USB[USB D− GPIO19 and D+ GPIO20]
+  Server --> Worker[Integrated worker on core 1]
+  Worker --> Files
+  Lock --> FAT[FAT via ESP-IDF]
+  Lock --> Extra[Experimental exFAT and ext4 adapters]
+  Lock --> Reader[Read-only NTFS or exFAT reader]
+  FAT --> USB[One native USB mass-storage device]
+  Extra --> USB
+  Reader --> USB
 ```
+
+Only one storage backend is active at a time. The [volume adapters](../src/filesystems/README.md) operate within the selected partition. Supported exFAT and ext4 volumes start in read-only mode and reopen on an authorized write transition. Protected bridge IDs use the sector reader only.
 
 Setup initializes the cache and USB event tasks independently of Wi-Fi and media. The mount task owns the VFS and device handle. File operations take the lifecycle mutex. Page operations take that mutex before the cache mutex. The callback marks physical removal immediately, and teardown waits for file handles to close. A partial driver cleanup error requires a reboot.
 

@@ -1,5 +1,29 @@
 # Validation results
 
+## 12 December 2026 · Three-mode verification
+
+Test hardware comprised two ESP32-S3 N16R8 boards on shared Wi-Fi. Both used the imported SerialEcho build in slot 0 and the already approved USB Inspect example in slot 1. The current USB Inspect source was also compiled and image-validated separately.
+
+| Check | Result |
+| --- | --- |
+| Storage | Both returned to app0 at 240 MHz. Each reported 16 MiB flash and 8 MiB PSRAM. Both previously mounted the same 32 GB FAT32 stick after the USB command fix. |
+| Integrated | Both started SerialEcho, echoed unique terminal lines, showed the port 8080 view, resumed after reset and stopped without rebooting. On one board the project tick counter advanced during a FAT32 directory read. File writes stayed disabled during this pass. |
+| Standalone | Both rejected an incorrect digest, launched their approved USB Inspect image, remained in that app across reset and returned to slot 0 on the UART return command. |
+| Transition guards | A mounted drive blocked standalone selection. An active integrated project also blocked it. Duplicate project start was rejected. |
+| Browser | Desktop and phone-sized Edge sessions passed board selection, bad-password rejection, sign-in, reload, other-board navigation and sign-out. The test waits for the Start button to enable after refresh. |
+| Offline | Native storage and USB startup tests, simulated installer, dashboard route checks, import tests, both firmware builds and corruption rejection passed. Disposable exFAT and ext4 images passed read/write, remount and filesystem checks. NTFS image tests passed. |
+
+| Current profile | Application binary | Static RAM reported by PlatformIO |
+| --- | ---: | ---: |
+| Standard Storage OS | 998,064 B | 100,488 B |
+| USB Inspect | 434,560 B | 71,344 B |
+
+Hardware limits remain. The test stick had previously disconnected during laptop reads. Its mount test does not establish media integrity. Two bus-powered hard disks failed before filesystem detection on an earlier build. Both made abnormal sounds and were disconnected. The latest USB changes have not been verified on those disks. Physical exFAT and ext4 writes, power-loss resilience and thermal endurance remain unverified.
+
+## Historical rebuild measurements
+
+The figures and notes below describe an earlier build.
+
 | Firmware | PlatformIO flash usage | Static RAM | Binary size |
 |---|---:|---:|---:|
 | Baseline on the previous workspace, 8 MiB layout | 981,637 B | 94,428 B | — |

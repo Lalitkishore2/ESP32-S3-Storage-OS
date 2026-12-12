@@ -30,12 +30,13 @@ python scripts/import_project.py test/platformio/SerialEcho
 
 ## Drive details and permissions
 
-The dashboard reads the USB manufacturer and product strings when available, USB vendor and product IDs, logical sector size, physical capacity, filesystem type, mounted capacity, free space, cluster size and start sector. A bootable drive can show a small mounted volume on a much larger device. Capacity is reported by the USB controller and FAT volume geometry. NTFS and exFAT free space remains unknown.
+The dashboard reads the USB manufacturer and product strings when available, USB vendor and product IDs, logical sector size, physical capacity, filesystem type, mounted capacity, free space, cluster size and start sector. A bootable drive can show a small mounted volume on a much larger device. Capacity is reported by the USB controller and FAT volume geometry. NTFS free space remains unknown.
 
 | Filesystem | Browse and download | File changes |
 | --- | --- | --- |
 | FAT12, FAT16, FAT32 when mounted by FatFs | Yes | Yes, subject to permissions and device write protection |
-| Compatible NTFS or exFAT | Yes, with the limitations in README | No |
-| ext4, APFS, encrypted volumes | Unsupported | Unsupported |
+| Compatible NTFS | Yes, with the limitations in README | No |
+| Compatible exFAT or ext4 | Experimental | Optional on supported volumes. See README for restrictions |
+| APFS, encrypted volumes | Unsupported | Unsupported |
 
-Shared Wi-Fi defaults to read-only. With a password and a trusted network, use **Programs → Enable writes** over COM for the current FAT mount. The dashboard shows software permission. Physical write protection or a full disk can still prevent writes. Changing media or rebooting revokes access. Never format a disk to resolve a mount error.
+Shared Wi-Fi defaults to read-only. With a password and a trusted network, use **Programs → Enable writes** over COM for the current supported mount. The dashboard shows software permission. Physical write protection or a full disk can still prevent writes. Changing media or rebooting revokes access. Never format a disk to resolve a mount error.
