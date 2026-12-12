@@ -1,5 +1,6 @@
 """Generate sparse, known test fixtures. No physical disk paths are accepted."""
 from pathlib import Path
+import gzip
 from subprocess import run
 from tempfile import TemporaryDirectory
 
@@ -17,13 +18,16 @@ with TemporaryDirectory() as tmp, output.open("w") as header:
     ]:
         image = Path(tmp) / kind
         with image.open("xb") as f:
-            f.truncate(4 * 1024 * 1024)
+            f.truncate((32 if kind == "ntfs" else 4) * 1024 * 1024)
         run([*command, image], check=True)
         if kind == "ntfs":
             run(["ntfscp", image, marker, "/hello.txt"], check=True)
+            workspace = Path(tmp) / "HUBSTORE.IMG"
+            workspace.write_bytes(gzip.decompress((output.parent.parent / "installer/workspace.gz").read_bytes()))
+            run(["ntfscp", image, workspace, "/HUBSTORE.IMG"], check=True)
         print(f"static const Sector {kind}_image[] = {{", file=header)
         with image.open("rb") as f:
-            for index in range(8192):
+            for index in range(image.stat().st_size // 512):
                 data = f.read(512)
                 if len(data) != 512:
                     raise ValueError("Short fixture")

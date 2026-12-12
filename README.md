@@ -60,7 +60,7 @@ Shared Wi-Fi starts with file changes disabled. With a supported, backed-up volu
 | FAT12 / FAT16 / FAT32 | Browse, download and optional writes |
 | exFAT | Experimental read/write on compatible volumes, with a read-only fallback |
 | ext4 | Experimental reads on selected layouts. Writes require a compatible clean, journal-free volume |
-| NTFS | Read-only access to compatible ordinary files |
+| NTFS | Read ordinary files. Save inside an optional [8 MiB workspace](docs/STORAGE.md#ntfs-workspace) on compatible NTFS sticks. |
 
 The firmware mounts one volume per board and never formats a drive automatically. A 32 GB stick can expose a much smaller boot partition. Compare **Physical device** and **Mounted volume** before enabling writes. Uploads are limited to 64 MiB, and directory listings show up to 256 entries. [Full limits and protected enclosures](docs/STORAGE.md)
 

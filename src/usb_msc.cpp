@@ -56,6 +56,30 @@ static bool transfer(bool write, void* data, uint32_t at, uint32_t n) {
     return true;
 }
 bool usb_read_only() { return s_ntfs || (special && !rw); }
+
+bool usb_open_workspace() {
+    UsbStorageLock lock;
+    if (!lock || !is_usb_mounted() || !s_ntfs || !specs.format || strcmp(specs.format, "NTFS") ||
+        UsbStartup::protectedId((uint32_t(specs.vendor) << 16) | specs.product)) return false;
+    uint32_t first, count;
+    if (!s_reader.workspace(first, count) || !is_usb_mounted() ||
+        uint64_t(first) + count > specs.device_bytes / 512) return false;
+    volume_start = first;
+    volume_count = count;
+    if (!volume_begin(false, false, count, transfer)) {
+        volume_count = volume_start = 0;
+        return false;
+    }
+    s_ntfs = ext = rw = s_capacity_valid = false;
+    special = specs.write_capable = can_write = true;
+    s_total = s_free = 0;
+    specs.format = "NTFS workspace (exFAT)";
+    specs.cluster_bytes = 4096;
+    specs.start_sector = first;
+    s_generation.fetch_add(1);
+    return true;
+}
+
 bool usb_set_write(bool on) {
     if (!special) return !on || !s_ntfs;
     if (rw==on) return true;

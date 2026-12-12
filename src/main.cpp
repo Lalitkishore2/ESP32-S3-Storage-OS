@@ -180,6 +180,10 @@ void poll_provisioning() {
             usb_inspect_sector(line+13);
         } else if (complete && !strcmp(line, "STORAGE")) {
             Serial.println(project_stop() ? "[APP] Storage requested." : "[APP] Busy.");
+        } else if (complete && !strcmp(line, "WRITE WORKSPACE")) {
+            Serial.println(project_idle() && usb_open_workspace()
+                ? "[APP] Workspace opened read-only. Send WRITE ON to enable saves."
+                : "[APP] Workspace unavailable. Stop projects and check HUBSTORE.IMG on a supported NTFS stick.");
         } else if (complete && (!strcmp(line, "WRITE ON") || !strcmp(line, "WRITE OFF"))) {
             bool enable = !strcmp(line, "WRITE ON");
             if (!project_enable_write(enable)) Serial.println("[APP] This volume cannot change write mode.");

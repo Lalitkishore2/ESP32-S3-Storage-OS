@@ -262,7 +262,10 @@ function driveDetails(s){
     k.textContent=key;v.textContent=val;box.append(k,v);return box;
   }));
   const linux=/\b83 @ (\d+) \+ (\d+)/.exec(s.layout||'');
-  $('volumeWarning').textContent=linux&&Number(linux[1])!==s.startSector?
+  $('volumeWarning').textContent=s.format==='NTFS workspace (exFAT)'?
+    'Inside HUBSTORE.IMG. Eject and reconnect to browse the original NTFS files.':
+    s.format==='NTFS'?'Ordinary NTFS files are read-only. Open a prepared workspace over COM in the installer.':
+    linux&&Number(linux[1])!==s.startSector?
     'Linux partition · '+capacity(Number(linux[2])*512)+' · not mounted. Type 83 does not identify a filesystem. Inspect with LINUX SECTOR 0 over COM.':
     s.deviceBytes&&s.capacity<s.deviceBytes*.8?
     'Only part of this device is mounted. Check the volume before enabling writes.':'';

@@ -1,5 +1,11 @@
 # Validation results
 
+## 12 December 2026 · NTFS workspace
+
+Desktop tests compared the entire area outside the exFAT payload before and after writes in whole-volume, MBR and GPT fixtures. All comparisons matched. The payload passed `fsck.exfat -n` and the whole NTFS image passed `ntfsfix -n`. The ESP32-S3 passed workspace creation of a test folder, write, sync, rename, remount, read-back and removal in a 32 MiB NTFS fixture using a PSRAM write cache. A separate file remained readable.
+
+A larger USB-backed NTFS fixture failed on the previously intermittent 32 GB FAT32 stick. A subsequent mount could not read the partition, so writes stopped. The diagnostic now uses RAM for this test. This is **not** physical NTFS stick verification. No hard disks were tested.
+
 ## 12 December 2026 · COM6 USB filesystem tests
 
 The 32 GB USB stick (090c:1000, 512-byte sectors) kept its FAT32 partition throughout. [Repeat the tests](HARDWARE_TESTS.md#test-multiple-filesystems-on-one-fat32-stick).

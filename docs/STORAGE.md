@@ -17,7 +17,7 @@ Use FAT32 for routine saves. Experimental exFAT and ext4 support is built into t
 | FAT12, FAT16, FAT32 | Read and optional write through the bundled ESP-IDF driver |
 | exFAT | Read and optional write on compatible clean volumes. Built-in read-only fallback if the new driver cannot open the volume |
 | ext4 | Read on a compatible clean whole device or the first MBR type 83 partition. Writes require a supported journal-free volume with metadata checksums and file types |
-| NTFS | Read only |
+| NTFS | Read ordinary files. Experimental writes inside a prepared workspace only. |
 
 - Requires USB mass storage with 512-byte logical sectors and a capacity below 2 TiB.
 - The reader supports standalone NTFS or exFAT, the first matching MBR type 07 partition, or the first matching Microsoft Basic Data partition on a standard GPT with 128-byte entries. EFI partitions are skipped on GPT.
@@ -40,4 +40,16 @@ USB bridges matching 152D:0578 or 0BC2:AB24 receive an initial 2.5-second settli
 
 ## Access and eject
 
-Shared Wi-Fi starts with read-only file access. Signed-in operators can control projects and eject media. For backed-up, write-capable media, choose **Programs → Enable writes** over COM in the installer or send `WRITE ON` at 115200 baud. Refresh the dashboard. Ejecting, changing drives, restarting or sending `WRITE OFF` revokes the permission. Guests and NTFS stay read-only. Always eject through the dashboard before unplugging. The standalone hotspot retains FAT write support. Use a trusted network because HTTP is unencrypted.
+Shared Wi-Fi starts with read-only file access. Signed-in operators can control projects and eject media. For backed-up, write-capable media, choose **Programs → Enable writes** over COM in the installer or send `WRITE ON` at 115200 baud. Refresh the dashboard. Ejecting, changing drives, restarting or sending `WRITE OFF` revokes the permission. Guests and ordinary NTFS files stay read-only. Always eject through the dashboard before unplugging. The standalone hotspot retains FAT write support. Use a trusted network because HTTP is unencrypted.
+
+## NTFS workspace
+
+Use only a trusted, backed-up NTFS 3.1 data stick with 512-byte sectors and 4 KiB clusters. Avoid system disks. The installer supplies a preallocated file containing an 8 MiB exFAT volume between two guard clusters. All new folders, uploads and deletions stay inside this file. Windows sees one container file. Download individual saves through the dashboard. The board never allocates NTFS clusters or edits NTFS directory entries, timestamps or journals.
+
+1. In the installer, open **Programs → Experimental NTFS workspace** and download the empty file. Copy it once to the root as `HUBSTORE.IMG` (8,396,800 bytes). Never overwrite a workspace that contains saves.
+2. Safely eject from the computer and attach the stick to native USB. First check ordinary files on the dashboard. Stop any project and finish transfers.
+3. Connect COM and choose **Open workspace** or send `WRITE WORKSPACE` at 115200 baud. Refresh and confirm **NTFS workspace (exFAT)**. The dashboard now shows only the workspace.
+4. Choose **Enable writes** or send `WRITE ON`. Upload and download a small test file. Start Integrated mode if needed. Finish transfers, stop the project and eject before removal.
+5. Reconnect to return to ordinary NTFS browsing. Repeat steps 3 and 4 to resume saving. Replacing the workspace with a new download loses its contents.
+
+Opening fails on unsupported geometry, nonzero volume flags, detected hibernation files, fragmented or incorrectly sized containers, missing guard signatures or incompatible allocation information. Protected bridge IDs remain blocked. The checks assume a trustworthy, consistent disk. They do not repair damage or protect against power loss. Keep an independent backup.

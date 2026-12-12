@@ -24,6 +24,7 @@ class NtfsReader;
 NtfsReader* usb_ntfs();
 bool usb_read_only();
 bool usb_set_write(bool on);
+bool usb_open_workspace();
 void usb_inspect_sector(const char* offset);
 bool is_usb_mounted();
 const char* usb_mount_state();

@@ -42,6 +42,7 @@ bool ntfs(const Byte* sector) { return !memcmp(sector + 3, "NTFS    ", 8); }
 NtfsReader::Probe NtfsReader::mount(Sector sector, uint32_t sectors) {
     sector_ = sector;
     exfat_ = false;
+    hibernated_ = false;
     const auto identify = [&](uint32_t start, uint32_t count) {
         if (!sector(start, scratch_)) return Probe::Unsupported;
         if (!memcmp(scratch_ + 3, "EXFAT   ", 8))
@@ -259,6 +260,12 @@ bool NtfsReader::directory(Visit visit, void* context) {
             if (flags & 2) break;
             const Byte* fn = item + 16;
             if (key < 66 || 66u + fn[64] * 2u > key) return false;
+            if (fn[64] == 12) {
+                bool match = true;
+                for (unsigned j = 0; j < 12; ++j)
+                    if ((u16(fn + 66 + j * 2) | 32) != unsigned("hiberfil.sys"[j])) match = false;
+                if (match) hibernated_ = true;
+            }
             Entry entry;
             entry.reference = u64(item);
             uint32_t attrs = u32(fn + 56);
@@ -315,6 +322,69 @@ bool NtfsReader::open(const char* path, uint64_t& size) {
     }
     if (!resolve(path) || (record_[22] & 2) || !attribute(0x80, value_)) return false;
     size = value_.size;
+    return true;
+}
+
+bool NtfsReader::workspace(uint32_t& first, uint32_t& count) {
+    // Restrict writes to one fully allocated, contiguous data stream on a clean
+    // NTFS 3.1 data volume. Guard clusters are outside the exported extent.
+    constexpr unsigned payload = 16384, clusters = payload / 8 + 2;
+    if (exfat_ || cluster_ != 4096 || !record(3)) return false;
+    auto resident = [&](unsigned type, unsigned minimum) -> const Byte* {
+        unsigned used = u32(record_ + 24), p = u16(record_ + 20);
+        if (used > recordSize_ || p < 42 || p > used) return nullptr;
+        while (used - p >= 24) {
+            const Byte* a = record_ + p;
+            unsigned len = u32(a + 4);
+            if (len < 24 || len > used - p) return nullptr;
+            if (u32(a) == type) {
+                unsigned off = u16(a + 20);
+                if (a[8] || a[9] || off < 24 || off > len || u32(a+16) < minimum ||
+                    u32(a+16) > len - off) return nullptr;
+                return a + off;
+            }
+            p += len;
+        }
+        return nullptr;
+    };
+    const Byte* info = resident(0x70, 12);
+    if (!info || info[8] != 3 || info[9] != 1 || u16(info + 10)) return false;
+    // Complete the root walk even after locating the file, including system entries.
+    if (!list("/", [](const Entry&, void*) { return true; }, nullptr) || hibernated_) return false;
+    uint64_t size = 0;
+    if (!open("/HUBSTORE.IMG", size) || size != clusters * 4096 ||
+        value_.resident || u16(record_ + 18) != 1 || u64(record_ + 32)) return false;
+    const Byte* standard = resident(0x10, 36);
+    if (!standard || (u32(standard + 32) & ~0xa0u)) return false;
+    // Reject attribute lists, named streams, reparse data and partial extents.
+    unsigned used = u32(record_ + 24), p = u16(record_ + 20), streams = 0;
+    while (used - p >= 8 && u32(record_ + p) != 0xffffffffu) {
+        const Byte* a = record_ + p;
+        unsigned len = u32(a + 4), type = u32(a);
+        if (len < 24 || len > used - p || type == 0x20 || type == 0xc0) return false;
+        if (type == 0x80 && (++streams != 1 || len < 64 || a[8] != 1 || a[9] ||
+            u64(a+24) != clusters-1 || u64(a+40) != size)) return false;
+        p += len;
+    }
+    if (streams != 1 || used - p < 4 || u32(record_ + p) != 0xffffffffu) return false;
+    const Byte* run = value_.data;
+    unsigned n = run[0] & 15, d = run[0] >> 4;
+    if (!n || n > 4 || !d || d > 5 || 1+n+d >= value_.length || run[1+n+d] ||
+        (run[n+d] & 128) || le(run+1,n) != clusters) return false;
+    uint64_t start = le(run+1+n,d);
+    if (!start || start + clusters > bytes_ / cluster_) return false;
+    if (!record(6) || !attribute(0x80, allocation_) ||
+        !fetch(allocation_, start / 8, block_, ((start & 7) + clusters + 7) / 8)) return false;
+    for (unsigned i = start & 7; i < (start & 7) + clusters; ++i)
+        if (!(block_[i/8] & (1u << (i%8)))) return false;
+    uint32_t lba = base_ + start * 8;
+    if (!sector_(lba, scratch_) || memcmp(scratch_, "StorageOS.begin.v1", 19) ||
+        !sector_(lba+8+payload, scratch_) || memcmp(scratch_, "StorageOS.end.v1", 17) ||
+        !sector_(lba+8, scratch_) || memcmp(scratch_+3, "EXFAT   ", 8) ||
+        u64(scratch_+72) != payload || scratch_[108] != 9 || scratch_[109] != 3 ||
+        u16(scratch_+106) || u16(scratch_+510) != 0xaa55) return false;
+    first = lba + 8;
+    count = payload;
     return true;
 }
 

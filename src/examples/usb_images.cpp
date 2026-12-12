@@ -11,27 +11,74 @@ struct Sector { uint16_t index; uint8_t data[512]; };
 #include "fixtures.h"
 
 namespace {
-constexpr uint32_t blocks = 8192;
+uint32_t blocks = 8192, base = 0;
 int disk = -1;
 NtfsReader reader;
 uint8_t buffer[16384];
+
+// Copy-on-write sector cache for the embedded NTFS fixture. Never touches USB.
+struct Change { uint32_t sector; uint8_t data[512]; };
+Change* changes;
+unsigned changed;
+bool memorySector(bool writing, uint32_t pos, uint8_t* data) {
+    unsigned i = 0;
+    while (i < changed && changes[i].sector != pos) ++i;
+    if (writing) {
+        if (i == 512) return false;
+        if (i == changed) ++changed;
+        changes[i].sector = pos;
+        memcpy(changes[i].data, data, 512);
+    } else if (i < changed) memcpy(data, changes[i].data, 512);
+    else {
+        size_t lo = 0, hi = sizeof(ntfs_image) / sizeof(Sector);
+        while (lo < hi) {
+            size_t mid = (lo + hi) / 2;
+            if (ntfs_image[mid].index < pos) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo < sizeof(ntfs_image) / sizeof(Sector) && ntfs_image[lo].index == pos)
+            memcpy(data, ntfs_image[lo].data, 512);
+        else memset(data, 0, 512);
+    }
+    return true;
+}
 
 #define CHECK(expr) do { if (!(expr)) { Serial.printf("FAIL line %d errno %d\n", __LINE__, errno); return false; } } while (0)
 
 bool transfer(bool writing, void* data, uint32_t first, uint32_t count) {
     if (first >= blocks || count > blocks - first) return false;
-    const off_t offset = first * 512;
+    if (changes) {
+        for (uint32_t i = 0; i < count; ++i)
+            if (!memorySector(writing, base + first + i, static_cast<uint8_t*>(data) + i * 512)) return false;
+        return true;
+    }
+    const off_t offset = (base + first) * 512;
     if (lseek(disk, offset, SEEK_SET) != offset) return false;
     ssize_t bytes = count * 512;
     return (writing ? write(disk, data, bytes) : read(disk, data, bytes)) == bytes;
 }
 
+bool testVolume(bool ext);
+bool syncDisk() { return changes || !fsync(disk); }
 bool testNtfs() {
     auto sector = [](uint32_t pos, void* data) { return transfer(false, data, pos, 1); };
     CHECK(reader.mount(sector, blocks) == NtfsReader::Probe::Ntfs);
     uint64_t size = 0;
     CHECK(reader.open("/hello.txt", size) && size == 10);
     CHECK(reader.read(0, buffer, size) && !memcmp(buffer, "Storage OS", size));
+    uint32_t start, length;
+    CHECK(reader.workspace(start, length) && length == 16384 && start <= blocks - length);
+    const auto full = blocks;
+    base = start;
+    blocks = length;
+    bool ok = testVolume(false);
+    base = 0;
+    blocks = full;
+    CHECK(ok && reader.mount(sector, blocks) == NtfsReader::Probe::Ntfs);
+    CHECK(reader.workspace(start, length));
+    CHECK(reader.open("/hello.txt", size) && size == 10);
+    CHECK(reader.read(0, buffer, size) && !memcmp(buffer, "Storage OS", size));
+    Serial.println("PASS NTFS workspace write and remount");
     return true;
 }
 
@@ -105,7 +152,7 @@ bool testVolume(bool ext) {
     bool saved = write(fd, buffer, sizeof(buffer)) == sizeof(buffer) && !fsync(fd);
     CHECK(!close(fd) && saved);
     CHECK(!rename("/img/check/a", "/img/check/b"));
-    CHECK(volume_end() && !fsync(disk));
+    CHECK(volume_end() && syncDisk());
     CHECK(volume_begin(ext, false, blocks, transfer));
     fd = open("/img/check/b", O_RDONLY);
     CHECK(fd >= 0);
@@ -122,6 +169,7 @@ bool testVolume(bool ext) {
 template<size_t N>
 bool exercise(const char* name, const Sector (&fixture)[N]) {
     Serial.printf("TEST %s\n", name);
+    blocks = 8192;
     char path[32];
     snprintf(path, sizeof(path), "/usb/%08X.IMG", unsigned(esp_random()));
     Serial.println(path);
@@ -138,16 +186,19 @@ bool exercise(const char* name, const Sector (&fixture)[N]) {
             ++next;
         }
         ok = write(disk, buffer, sizeof(buffer)) == sizeof(buffer);
+        if (!ok) Serial.printf("FAIL scratch write at sector %u, errno %d\n", pos, errno);
         delay(1);
     }
     if (ok && !fsync(disk)) {
-        if (!strcmp(name, "NTFS")) ok = testNtfs();
-        else if (!strcmp(name, "FAT12")) ok = testFat(FS_FAT12);
+        if (!strcmp(name, "FAT12")) ok = testFat(FS_FAT12);
         else if (!strcmp(name, "FAT16")) ok = testFat(FS_FAT16);
         else ok = testVolume(!strcmp(name, "ext4"));
-    } else ok = false;
-    if (!volume_end()) ok = false;
-    if (close(disk) || unlink(path)) ok = false;
+    } else {
+        if (ok) Serial.printf("FAIL sync errno %d\n", errno);
+        ok = false;
+    }
+    if (!volume_end()) { Serial.println("FAIL unmount"); ok = false; }
+    if (close(disk) || unlink(path)) { Serial.printf("FAIL cleanup errno %d\n", errno); ok = false; }
     Serial.printf("%s %s\n", ok ? "PASS" : "FAIL", name);
     return ok;
 }
@@ -155,14 +206,14 @@ bool exercise(const char* name, const Sector (&fixture)[N]) {
 bool runTests(const String& confirmation) {
     UsbStorageLock lock;
     CHECK(lock && is_usb_mounted() && !usb_read_only());
-    CHECK(get_usb_free_bytes() > 8388608);
+    CHECK(get_usb_free_bytes() > 8 * 1024 * 1024);
     auto info = usb_specs();
     char expected[64];
     snprintf(expected, sizeof(expected), "TEST %04x:%04x %llu", info.vendor, info.product, info.device_bytes);
     CHECK(confirmation == expected && info.format && !strcmp(info.format, "FAT32"));
     Serial.printf("Confirmed %s %s\n", expected, info.format);
     return exercise("FAT12", fat12_image) && exercise("FAT16", fat16_image) &&
-           exercise("exFAT", exfat_image) && exercise("ext4", ext4_image) && exercise("NTFS", ntfs_image);
+           exercise("exFAT", exfat_image) && exercise("ext4", ext4_image);
 }
 }
 
@@ -176,6 +227,18 @@ void loop() {
     if (Serial.available()) {
         String command = Serial.readStringUntil('\n');
         command.trim();
+        if (command == "RAM NTFS") {
+            UsbStorageLock lock;
+            if (!lock || is_usb_mounted()) { Serial.println("Eject USB first."); return; }
+            changed = base = 0;
+            blocks = 65536;
+            changes = static_cast<Change*>(ps_malloc(512 * sizeof(Change)));
+            bool passed = changes && testNtfs();
+            volume_end();
+            free(changes);
+            changes = nullptr;
+            Serial.println(passed && changed ? "RAM PASS" : "RAM FAIL");
+        }
         if (command.startsWith("TEST ")) Serial.println(runTests(command) ? "ALL PASS" : "TEST FAILED");
         if (command == "EJECT") Serial.println(StorageHubApp::eject() ? "EJECTED" : "FAIL eject");
     }

@@ -4,19 +4,26 @@
 
 static FILE* image;
 static unsigned writes;
+static unsigned first;
 static bool image_io(bool write,void* b,uint32_t at,uint32_t count) {
-    assert(fseek(image,(long)at*512,SEEK_SET)==0);
+    assert(fseek(image,((long)first+at)*512,SEEK_SET)==0);
     if (!write) return fread(b,512,count,image)==count;
     ++writes;
     return fwrite(b,512,count,image)==count;
 }
 int main(int argc,char** argv) {
-    assert(argc==3);
+    assert(argc==3 || argc==5);
     bool ext=!strcmp(argv[1],"ext4");
     image=fopen(argv[2],"r+b");
     assert(image);
     fseek(image,0,SEEK_END);
     uint32_t n=ftell(image)/512;
+    if (argc==5) {
+        first=strtoul(argv[3],NULL,10);
+        unsigned length=strtoul(argv[4],NULL,10);
+        assert(first<n && length && length<=n-first);
+        n=length;
+    }
     assert(volume_begin(ext,false,n,image_io));
     assert(vmkdir("/TEST",0700)<0 && errno==EROFS);
     assert(volume_end() && !writes);

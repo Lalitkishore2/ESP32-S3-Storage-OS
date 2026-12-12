@@ -235,7 +235,8 @@ async function configure(save, digest, permission) {
         if (line.includes('Invalid settings') || line.includes('USB busy')) throw Error('Board could not save settings.');
         if (line.includes('[NET] Settings saved.')) saved = true;
         if (permission && sent && line.startsWith('[APP]')) {
-          if (line.includes('Writes enabled') && permission === 'ON') message('Writes enabled for this volume. Refresh the dashboard.');
+          if (line.includes('Workspace opened') && permission === 'WORKSPACE') message('Workspace opened read-only. Choose Enable writes to save files.');
+          else if (line.includes('Writes enabled') && permission === 'ON') message('Writes enabled for this volume. Refresh the dashboard.');
           else if (line.includes('Writes disabled') && permission === 'OFF') message('Shared Wi-Fi writes disabled.');
           else throw Error('Access unchanged. Check the drive format and write support.');
           return;
@@ -256,7 +257,8 @@ async function configure(save, digest, permission) {
         if (permission) {
           if (sent) continue;
           if (ip === 'offline') throw Error('Connect the board to Wi-Fi first.');
-          if (!confirm('Set Wi-Fi writes '+permission+' for '+user+' on hub-'+mac+'? Only use backed-up media on a trusted network.')) {
+          const operation = permission === 'WORKSPACE' ? 'Open HUBSTORE.IMG read-only' : 'Set Wi-Fi writes '+permission;
+          if (!confirm(operation+' for '+user+' on hub-'+mac+'? Only use backed-up media on a trusted network.')) {
             message('No access changes requested.');
             return;
           }
@@ -309,3 +311,16 @@ $('status').onclick = () => action(() => configure(false));
 
 $('enableWrites').onclick = () => action(() => configure(false, undefined, 'ON'));
 $('disableWrites').onclick = () => action(() => configure(false, undefined, 'OFF'));
+$('openWorkspace').onclick = () => action(() => configure(false, undefined, 'WORKSPACE'));
+$('downloadWorkspace').onclick = () => action(async () => {
+  const gzip = Uint8Array.from(atob(WORKSPACE), c => c.charCodeAt(0));
+  const stream = new Blob([gzip]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const image = await new Response(stream).blob();
+  if (image.size !== 8396800) throw Error('Invalid workspace size.');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(image);
+  link.download = 'HUBSTORE.IMG';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  message('Copy HUBSTORE.IMG to an NTFS test stick. Keep any existing workspace intact.');
+});

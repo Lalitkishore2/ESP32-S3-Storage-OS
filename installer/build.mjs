@@ -21,8 +21,10 @@ for (const [address, name, limit] of [
 
 }
 const demo = await readFile('../.pio/build/usb-inspect/firmware.bin');
+const workspace = await readFile('workspace.gz');
 const result = await build({entryPoints:['app.js'], bundle:true, minify:true, target:'es2022',
-  write:false, define:{DEMO:JSON.stringify(demo.toString('base64')),IMAGES:JSON.stringify(images)}, legalComments:'inline'});
+  write:false, define:{WORKSPACE:JSON.stringify(workspace.toString('base64')),
+    DEMO:JSON.stringify(demo.toString('base64')),IMAGES:JSON.stringify(images)}, legalComments:'inline'});
 const js = result.outputFiles[0].text;
 const css = (await readFile('style.css', 'utf8')).replaceAll('\r\n','\n');
 const hash = text => "'sha256-" + createHash('sha256').update(text).digest('base64') + "'";

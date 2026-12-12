@@ -1,5 +1,6 @@
 """Exercise the read-only firmware parser using only newly created temporary images."""
 import os
+import gzip
 from pathlib import Path
 import shutil
 import struct
@@ -69,3 +70,29 @@ with tempfile.TemporaryDirectory() as temp:
         f.seek(1024 + 64)
         f.write(b"X")
     run(check, gpt, large, "reject")
+    workspace = d / "HUBSTORE.IMG"
+    workspace.write_bytes(gzip.decompress((root / "installer/workspace.gz").read_bytes()))
+    run("ntfscp", image, workspace, "/HUBSTORE.IMG")
+    image = image.rename(d / "prepared.img")
+    drivers = root / "src/filesystems"
+    writer = d / "writer"
+    run("gcc", "-g", "-std=gnu11", "-fsanitize=address,undefined", "-no-pie",
+        "-I", drivers / "ext", root / "test/native/volume_test.c",
+        *drivers.glob("ext/*.c"), *drivers.glob("ex/*.c"), "-o", writer)
+    for volume in (image, wrap(image, "mbr"), wrap(image, "gpt")):
+        result = subprocess.check_output([check, volume, workspace, "workspace"], text=True)
+        first, count = result.split()[-2:]
+        before = volume.read_bytes()
+        start = int(first) * 512
+        end = start + int(count) * 512
+        run(writer, "exfat", volume, first, count)
+        after = volume.read_bytes()
+        assert before[:start] == after[:start] and before[end:] == after[end:]
+        assert before[start:end] != after[start:end]
+        extracted = d / "payload.img"
+        extracted.write_bytes(after[start:end])
+        run("fsck.exfat", "-n", extracted)
+        print("PASS NTFS workspace isolation", volume.name)
+    run("ntfsfix", "-n", image)
+    run("ntfscp", image, small, "/hiberfil.sys")
+    run(check, image, workspace, "deny")

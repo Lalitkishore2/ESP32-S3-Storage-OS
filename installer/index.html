@@ -73,8 +73,19 @@
 <h2>Storage &amp; projects</h2>
 <p>Start integrated mode on the board dashboard for simultaneous project and file access. Stop the project before installing standalone firmware.</p>
 <h3>USB file management</h3>
-<p>On a trusted network with a signed-in dashboard, enable file changes for the current supported volume only. NTFS and protected enclosures remain read-only. Finish transfers before using COM. Disconnecting the drive or restarting revokes access.</p>
+<p>On a trusted network with a signed-in dashboard, enable file changes for the current supported volume only. Protected enclosures and ordinary NTFS files stay read-only. Finish transfers before using COM. Disconnecting the drive or restarting revokes access.</p>
 <button id="enableWrites">Enable writes</button><button id="disableWrites">Make read-only</button>
+<details><summary>Experimental NTFS workspace</summary>
+<p>Use a backed-up NTFS data stick with 4 KiB clusters. An 8 MiB exFAT workspace inside HUBSTORE.IMG holds your saves. You cannot change other NTFS files. Avoid system drives and hard disks.</p>
+<ol>
+<li>Download the empty workspace once. Copy it to the root of the stick as HUBSTORE.IMG. Never replace an existing workspace.</li>
+<li>Eject the stick from your computer and plug it into the board’s USB port. Keep COM connected. Stop any running project.</li>
+<li>Choose Open workspace, then Enable writes. Refresh the dashboard. Eject and reconnect the stick to return to ordinary NTFS browsing.</li>
+</ol>
+<p>Dirty, fragmented, compressed or sparse workspaces are refused. Keep backups. Writes can be interrupted by power loss.</p>
+<button id="downloadWorkspace">Download empty HUBSTORE.IMG</button>
+<button id="openWorkspace">Open workspace</button>
+</details>
 <h3>Standalone program</h3>
 <p class="hint">If you installed an integrated image, first select that same image under Install. The installer checks slot 0 before changing slot 1 or returning to Storage OS.</p>
 <p>Safely eject and unplug storage first. Use the COM cable. Storage OS stays in slot 0. Installing a program replaces slot 1, including any previous OTA backup.</p>

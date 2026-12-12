@@ -17,6 +17,8 @@ public:
     bool list(const char* path, Visit visit, void* context);
     bool open(const char* path, uint64_t& size);
     bool read(uint64_t offset, void* data, size_t length);
+    // Resolve only the guarded exFAT payload. No NTFS metadata write interface.
+    bool workspace(uint32_t& first, uint32_t& count);
     uint32_t start_sector() const { return base_; }
     uint32_t cluster_bytes() const { return cluster_; }
     uint64_t capacity() const { return bytes_; }
@@ -33,7 +35,7 @@ private:
         uint64_t size, initialized;
         bool contiguous, directory;
     };
-    bool exfat_;
+    bool exfat_, hibernated_;
     uint32_t fat_, heap_, clusters_, root_;
     ExFile opened_;
     uint32_t cached_cluster_, cached_index_;

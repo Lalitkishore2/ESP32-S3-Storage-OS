@@ -13,6 +13,25 @@ int main(int argc, char** argv) {
     assert(image && !fseek(image, 0, SEEK_END));
     NtfsReader reader;
     auto result = reader.mount(sector, ftell(image) / 512);
+    if (argc == 4 && strcmp(argv[3], "reject")) {
+        assert(result == NtfsReader::Probe::Ntfs);
+        uint32_t first = 0, count = 0;
+        if (!strcmp(argv[3], "deny")) {
+            assert(!reader.workspace(first, count));
+            fclose(image);
+            return 0;
+        }
+        assert(reader.workspace(first, count) && count == 16384);
+        FILE* source = fopen(argv[2], "rb");
+        assert(source && !fseek(source, 4096, SEEK_SET));
+        unsigned char a[512], b[512];
+        for (unsigned i=0; i<count; ++i)
+            assert(sector(first+i,a) && fread(b,1,512,source)==512 && !memcmp(a,b,512));
+        fclose(source);
+        fclose(image);
+        printf("Workspace extent %u %u\n", first, count);
+        return 0;
+    }
     if (argc == 4) {
         assert(result == NtfsReader::Probe::Unsupported);
         fclose(image);
@@ -20,6 +39,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     assert(result == NtfsReader::Probe::Ntfs);
+    uint32_t start = 0, countBlocks = 0;
+    assert(!reader.workspace(start, countBlocks));
     int count = 0;
     assert(reader.list("/", [](const NtfsReader::Entry&, void* p) {
         ++*static_cast<int*>(p);
