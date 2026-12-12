@@ -30,6 +30,19 @@ inline bool prepareCommand(uint8_t (&out)[31], const uint8_t* src) {
 
 constexpr uint32_t noSense = 0xffffffffu;
 
+// WRITE(10) carries a big-endian LBA and sector count inside the little-endian
+// BOT wrapper. Reject the entire request if either end crosses the allowed area.
+inline bool writeWithin(const uint8_t (&packet)[31], uint32_t first, uint32_t sectors) {
+    const uint32_t lba = (uint32_t(packet[17]) << 24) | (uint32_t(packet[18]) << 16) |
+                         (uint32_t(packet[19]) << 8) | packet[20];
+    const uint32_t n = (unsigned(packet[22]) << 8) | packet[23];
+    uint32_t bytes;
+    memcpy(&bytes, packet + 8, sizeof(bytes));
+    return packet[15] == 0x2a && packet[12] == 0 && n && bytes == n * 512 &&
+           lba >= first && n <= sectors && lba - first <= sectors - n &&
+           lba <= UINT32_MAX - (n - 1);
+}
+
 // Do not keep polling absent media, a drive requesting intervention,
 // or an explicit hardware, medium or illegal-command error.
 inline bool retry(unsigned attempt, uint32_t elapsed, uint32_t sense, bool transport) {

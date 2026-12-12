@@ -1,5 +1,24 @@
 # Validation results
 
+## 12 December 2026 · Dashboard and installer
+
+The browser tests include switching between the V1 and light themes and between list and tile views at 320 pixels. Selection survives layout changes, and the browser remembers both preferences across reloads.
+
+The desktop and mobile layouts cover the installer, Wi-Fi, programs, board selection, login, disconnected storage, read-only and writable files, and the live viewer. The local browser fixture uses sample drive data. Checks at 320, 390, 768, 1024 and 1280 CSS pixels found no horizontal page overflow or JavaScript exceptions.
+
+The dashboard regression suite exercises credential rejection, guest restrictions, session expiration, failed listings after a drive swap, stale write requests, hot-plug updates, long filenames and file operations with an integrated terminal. A delayed background status response must allow foreground project controls and subsequent drive updates. The installer suite uses a simulated serial port to test credential confirmation, explicit public access, masking, write commands and workspace selection.
+
+To repeat after building the installer, use Node.js and Microsoft Edge on Windows. The tests never open a physical serial port. To use a different Chromium executable, set `BROWSER_PATH` to its absolute path.
+
+```powershell
+npm install --prefix .cache/browser --no-save playwright-core@1.66.0
+$env:NODE_PATH = (Resolve-Path '.cache/browser/node_modules').Path
+node --test scripts/test_dashboard_browser.cjs
+node scripts/test_installer_browser.cjs
+```
+
+These checks cover simulated browser workflows. They cannot establish Wi-Fi latency, USB power stability, physical media integrity or real-device endurance.
+
 ## 12 December 2026 · NTFS workspace
 
 Desktop tests compared the entire area outside the exFAT payload before and after writes in whole-volume, MBR and GPT fixtures. All comparisons matched. The payload passed `fsck.exfat -n` and the whole NTFS image passed `ntfsfix -n`. The ESP32-S3 passed workspace creation of a test folder, write, sync, rename, remount, read-back and removal in a 32 MiB NTFS fixture using a PSRAM write cache. A separate file remained readable.

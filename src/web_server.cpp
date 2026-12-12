@@ -210,11 +210,20 @@ esp_err_t directory_page(httpd_req_t* req) {
     // Only lower-case DNS-label characters are permitted in account.
     const char* begin = R"DIR(<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Choose a Storage Hub</title>
-<style>body{background:#eef4f2;font:17px/1.55 system-ui;color:#153735;margin:0}
-main{max-width:410px;margin:10vh auto;background:white;padding:32px;border-radius:20px;box-shadow:0 10px 48px #15373510}
-input,button{display:block;font:inherit;padding:12px;width:100%;box-sizing:border-box;margin:12px 0;border:1px solid #abbbb8;border-radius:8px}
-button{background:#08634d;color:white;cursor:pointer}p{font-size:15px}</style>
-<main><b style="color:#08634d">▤ &nbsp; Storage OS</b><h1>Choose your board</h1><form><label>Board login ID
+<style>
+*{box-sizing:border-box}
+body{background:#f3f6f8;font:15px/1.5 "Segoe UI",system-ui;color:#172b39;margin:0;padding:16px}
+main{max-width:420px;margin:9vh auto;background:white;padding:clamp(20px,6vw,34px);border:1px solid #dbe4e8;border-radius:16px}
+input,button{display:block;font:inherit;padding:11px 13px;width:100%;margin:7px 0 18px;border:1px solid #bdcfd8;border-radius:9px}
+button{background:#006c60;color:white;cursor:pointer;font-weight:600}p{font-size:14px;color:#506679}
+b{display:flex;align-items:center;gap:10px;font-size:21px;letter-spacing:-.05em}
+.mark{display:inline-block;width:34px;height:34px;border-radius:10px;background:#006c60;position:relative;flex:none}
+.mark:before,.mark:after{content:"";position:absolute;left:7px;top:9px;width:20px;height:6px;border-radius:2px;background:radial-gradient(circle at 16px 3px,#006c60 1px,transparent 1.4px),white}
+.mark:after{top:18px;background-color:#87f4ce}
+
+h1{font-size:clamp(25px,6vw,32px);letter-spacing:-.04em;margin:28px 0 18px}label{font-weight:600}input{font-size:16px;font-weight:400}
+:focus-visible{outline:3px solid #26a891;outline-offset:3px}</style>
+<main><b><span class="mark" aria-hidden="true"></span>Storage OS</b><h1>Choose your board</h1><form><label>Board login ID
 <input id="id" required maxlength="20" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocomplete="username" autocapitalize="none"></label>
 <button>Continue to board</button></form><p>The next screen asks for your password. Use a trusted network because HTTP is unencrypted.</p></main>
 <script>document.querySelector("form").onsubmit=e=>{e.preventDefault();
@@ -265,7 +274,7 @@ esp_err_t stats(httpd_req_t* req) {
              unsigned(drive.vendor), unsigned(drive.product), drive.device_bytes,
              unsigned(drive.sector_bytes), unsigned(drive.cluster_bytes), unsigned(drive.start_sector),
              drive.write_capable ? "true":"false", drive.layout, usb_issue(), diagnostics, unsigned(usb_media_generation()), lock && is_usb_mounted() && !usb_read_only() && !public_read &&
-             (!station_session || project_can_write()) ? "true" : "false",
+             project_can_write() ? "true" : "false",
              public_read ? "true" : "false", account, (station_session ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
              getCpuFrequencyMhz(), station_session ? WiFi.getHostname() : WiFi.softAPSSID().c_str(), is_usb_mounted() ? "true" : "false", lock && usb_read_only() ? "true" : "false", station_session ? "true" : "false", usb_mount_state(), total, free,
              ESP.getFlashChipSize(), ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
@@ -425,14 +434,37 @@ esp_err_t download(httpd_req_t* req) {
     return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
-bool writable_mount(httpd_req_t* req) {
-    if (!station_session) return true;
+bool same_mount(httpd_req_t* req) {
     char actual[16], expected[16];
     snprintf(expected, sizeof(expected), "%u", unsigned(usb_media_generation()));
-    if (!public_read && project_can_write() &&
+    return is_usb_mounted() &&
         httpd_req_get_hdr_value_str(req, "X-Storage-Generation", actual, sizeof(actual)) == ESP_OK &&
-        !strcmp(actual, expected)) return true;
-    reject(req, "403 Forbidden", "Drive changed or read-only. Refresh and enable writes over UART.");
+        !strcmp(actual, expected);
+}
+
+esp_err_t access_mode(httpd_req_t* req) {
+    if (!authorized(req)) return ESP_FAIL;
+    char action[280];
+    if (!request_path(req, "action", action))
+        return reject(req, "400 Bad Request", "Choose a drive action.");
+    UsbStorageLock lock;
+    if (!lock || !same_mount(req))
+        return reject(req, "409 Conflict", "Drive changed or busy. Refresh first.");
+    bool ok = false;
+    if (!strcmp(action, "workspace")) {
+        ok = project_idle() && usb_open_workspace();
+    } else if (!strcmp(action, "off")) {
+        ok = project_enable_write(false);
+    } else if (!strcmp(action, "on")) {
+        ok = usb_specs().write_capable && project_enable_write(true);
+    } else return reject(req, "400 Bad Request", "Unknown drive action.");
+    if (!ok) return reject(req, "409 Conflict", "Access unchanged. Check drive compatibility and stop active projects.");
+    return reply(req, "200 OK", "Access updated.");
+}
+
+bool writable_mount(httpd_req_t* req) {
+    if (!public_read && project_can_write() && same_mount(req)) return true;
+    reject(req, "403 Forbidden", "Drive changed or read-only. Refresh and enable writes.");
     return false;
 }
 
@@ -532,6 +564,8 @@ esp_err_t change_file(httpd_req_t* req) {
 esp_err_t eject(httpd_req_t* req) {
     if (!authorized(req)) return ESP_FAIL;
     if (req->content_len) return reject(req, "400 Bad Request", "Unexpected request body.");
+    UsbStorageLock lock;
+    if (!lock || !same_mount(req)) return reject(req, "409 Conflict", "Drive changed or busy. Refresh first.");
     if (!usb_eject()) return reject(req, "503 Service Unavailable", "Could not eject.");
     return reply(req, "200 OK", "Unmounted. The drive can be removed.");
 }
@@ -592,22 +626,26 @@ esp_err_t project_view(httpd_req_t* req) {
         "style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
     return reply(req, "200 OK", R"VIEW(<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Storage OS · Live project</title>
-<style>body{background:#eef4f2;color:#153735;max-width:720px;margin:8vh auto;padding:18px;font:16px system-ui}
-main{background:white;border-radius:18px;padding:24px}a{color:#08634d}pre{padding:16px;border-radius:12px;
-background:#103934;color:#d3ffe9;white-space:pre-wrap;overflow-wrap:anywhere}</style>
+<style>
+body{background:#f3f6f8;color:#172b39;max-width:900px;margin:5vh auto;padding:16px;font:15px/1.5 "Segoe UI",system-ui}
+main{background:white;border:1px solid #dbe4e8;border-radius:16px;padding:clamp(16px,4vw,32px)}
+a{color:#006c60;font-weight:600}h1{letter-spacing:-.04em;overflow-wrap:anywhere;margin-bottom:4px}
+p{color:#506679;margin-top:0}pre{min-height:240px;padding:20px;border-radius:12px;font:14px/1.7 Consolas,monospace;
+background:#102a39;color:#b8fadc;white-space:pre-wrap;overflow-wrap:anywhere}</style>
 <main><a id="back">Storage OS dashboard</a><h1 id="name">Live project</h1>
 <p id="detail" role="status">Connecting…</p><pre id="log"></pre></main>
 <script>
 const el=id=>document.getElementById(id);
 el('back').href='http://'+location.hostname+'/dashboard';
 async function poll(){
+ if(document.hidden){setTimeout(poll,2000);return;}
  try{
   const r=await fetch('/api/project',{cache:'no-store'});
   if(!r.ok)throw Error('Sign in on the dashboard using this same hostname.');
   const p=await r.json();
   el('name').textContent=p.name||'Storage mode';
   el('detail').textContent=p.mode==='integrated'&&p.sketch?'Core 1 · '+p.ticks+' loops':p.mode==='integrated'?'Core 1 · GPIO '+p.pin+' · '+p.period+' ms · '+p.ticks+' samples':p.mode;
-  el('log').textContent=p.log;
+  if(el('log').textContent!==p.log)el('log').textContent=p.log;
  }catch(e){el('name').textContent='Live project';el('log').textContent='';el('detail').textContent=e.message;}
  setTimeout(poll,2000);
 }poll();
@@ -640,7 +678,7 @@ bool web_server_init(const char* admin_password, bool station, const char* user,
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = HTTP_PORT;
     config.stack_size = 12288;
-    config.max_uri_handlers = 17;
+    config.max_uri_handlers = 18;
     config.core_id = 0;
     config.max_resp_headers = 10;
     config.lru_purge_enable = true;
@@ -657,6 +695,7 @@ bool web_server_init(const char* admin_password, bool station, const char* user,
         {"/api/project", HTTP_GET, mode_info, nullptr},
         {"/api/project", HTTP_POST, mode_control, nullptr},
         {"/api/stats", HTTP_GET, stats, nullptr},
+        {"/api/access", HTTP_POST, access_mode, nullptr},
         {"/api/list", HTTP_GET, list_files, nullptr},
         {"/api/download", HTTP_GET, download, nullptr},
         {"/api/upload", HTTP_PUT, upload, nullptr},

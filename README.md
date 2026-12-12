@@ -6,6 +6,8 @@ Share a USB drive over local Wi-Fi and run an Arduino project on the same ESP32-
 
 [![Firmware and storage tests](https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/actions/workflows/firmware.yml/badge.svg?branch=main)](https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/actions/workflows/firmware.yml)
 
+The dashboard opens in the original charcoal and coral theme. Use **Light theme** to switch colors and **Tile view** to browse files as cards. Both settings stay in the browser for that board address. Select files to reveal batch actions.
+
 ## Choose how to run your project
 
 | Mode | What runs | What stays available |
@@ -36,7 +38,7 @@ Start with a backed-up FAT32 stick. Leave it unplugged during installation. For 
 5. **Open the dashboard** from a device on the same network. Use the IP address shown by the installer or the addresses below. If you missed the address, use **Wi-Fi → Find dashboard over USB** with storage unplugged.
 6. **Connect the drive** to native USB. Check the format, mounted capacity and access level. Try downloading a file. Use **Eject USB** and wait for confirmation before unplugging.
 
-> **Privacy** — Leaving the dashboard password blank enables anonymous browsing and downloads. HTTP traffic is unencrypted. Use a trusted local network and keep the dashboard off the public internet. [Security and signed OTA](SECURITY.md)
+> **Privacy** — Public read-only access requires an explicit choice and empty dashboard password fields. Anyone on the network can then browse and download files. HTTP traffic is unencrypted. Use a trusted local network and keep the dashboard off the public internet. [Security and signed OTA](SECURITY.md)
 
 The hosted installer follows the published Pages release. For the exact firmware from a particular `main` commit, use that commit's `storage-hub-web-installer` [Actions artifact](https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/actions/workflows/firmware.yml) or [build it locally](docs/BUILD.md#local-browser-installer).
 
@@ -53,7 +55,14 @@ The chooser routes the ID to the selected board. Sign in there. Each board has i
 
 ## Manage files
 
-Shared Wi-Fi starts with file changes disabled. With a supported, backed-up volume mounted, sign in and use **Programs → Enable writes** over COM. Alternatively, send `WRITE ON` at 115200 baud. Refresh the dashboard. Use `WRITE OFF`, eject, or restart to revoke permission.
+For ordinary Windows files, use FAT32. Files uploaded through the dashboard appear in File Explorer after safe ejection. A workspace is unnecessary on FAT32.
+
+1. Mount a backed-up drive, sign in on a trusted network and check its capacity and format.
+2. Choose **Enable writes** and confirm. All authenticated users of this board can now change files on this mount. Guests cannot enable writes.
+3. Use **New folder**, **Upload**, **Move** (including rename), **Delete** and **Download**. File links also work in read-only mode.
+4. Finish transfers and choose **Make read-only** or **Eject USB**. Wait for the safe removal message before unplugging.
+
+Both network modes start with dashboard writes disabled. The installer and UART commands `WRITE ON` and `WRITE OFF` remain available.
 
 | Filesystem | Access in this source tree |
 | --- | --- |

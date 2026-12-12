@@ -40,7 +40,7 @@ USB bridges matching 152D:0578 or 0BC2:AB24 receive an initial 2.5-second settli
 
 ## Access and eject
 
-Shared Wi-Fi starts with read-only file access. Signed-in operators can control projects and eject media. For backed-up, write-capable media, choose **Programs → Enable writes** over COM in the installer or send `WRITE ON` at 115200 baud. Refresh the dashboard. Ejecting, changing drives, restarting or sending `WRITE OFF` revokes the permission. Guests and ordinary NTFS files stay read-only. Always eject through the dashboard before unplugging. The standalone hotspot retains FAT write support. Use a trusted network because HTTP is unencrypted.
+Both network modes start with read-only dashboard access. Signed-in operators can control projects and eject media. For backed-up, write-capable media, choose **Enable writes** on the dashboard, use **Programs → Enable writes** in the installer or send `WRITE ON` at 115200 baud. Refresh the dashboard. Ejecting, changing drives, restarting or sending `WRITE OFF` revokes the permission. Guests and ordinary NTFS files stay read-only. Always eject through the dashboard before unplugging. The dashboard **Make read-only** button revokes network writes for all sessions. Authenticated API clients can POST to `/api/access?action=on`, `off` or `workspace` with `X-Storage-Request: 1` and `X-Storage-Generation` from current stats. Refresh stats after switching volumes. Use a trusted network because HTTP is unencrypted.
 
 ## NTFS workspace
 
@@ -48,7 +48,7 @@ Use only a trusted, backed-up NTFS 3.1 data stick with 512-byte sectors and 4 Ki
 
 1. In the installer, open **Programs → Experimental NTFS workspace** and download the empty file. Copy it once to the root as `HUBSTORE.IMG` (8,396,800 bytes). Never overwrite a workspace that contains saves.
 2. Safely eject from the computer and attach the stick to native USB. First check ordinary files on the dashboard. Stop any project and finish transfers.
-3. Connect COM and choose **Open workspace** or send `WRITE WORKSPACE` at 115200 baud. Refresh and confirm **NTFS workspace (exFAT)**. The dashboard now shows only the workspace.
+3. Choose **Open NTFS workspace** on the dashboard, choose **Open workspace** in the USB installer or send `WRITE WORKSPACE` at 115200 baud. Refresh and confirm **NTFS workspace (exFAT)**. The dashboard now shows only the workspace.
 4. Choose **Enable writes** or send `WRITE ON`. Upload and download a small test file. Start Integrated mode if needed. Finish transfers, stop the project and eject before removal.
 5. Reconnect to return to ordinary NTFS browsing. Repeat steps 3 and 4 to resume saving. Replacing the workspace with a new download loses its contents.
 

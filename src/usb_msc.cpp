@@ -38,6 +38,7 @@ const char* usb_issue() { return issue.load(); }
 // All partition offsets are in 512-byte sectors. Never expose a write path
 // to an unknown partition, or let an alternate VFS address neighbouring data.
 static uint32_t linux_start, linux_count, volume_start, volume_count;
+static uint32_t fat_info_sector;
 static bool special, ext, can_write, rw;
 static uint32_t word(const uint8_t* p) {
     uint32_t v;
@@ -243,6 +244,7 @@ static bool release_device() {
     }
     special=rw=can_write=ext=false;
     linux_count=linux_start=volume_start=volume_count=0;
+    fat_info_sector=0;
     s_ntfs = false;
     specs = {};
     s_total = s_free = 0;
@@ -346,7 +348,13 @@ extern "C" esp_err_t __wrap_msc_bulk_transfer(msc_device_t* dev,uint8_t* data,si
     if (ep==MSC_EP_OUT && size==31) {
         uint8_t packet[31];
         if (!UsbStartup::prepareCommand(packet,data)) return ESP_ERR_NOT_SUPPORTED;
-        if (UsbStartup::protectedId(bridge.load()) && packet[15]==0x2a) return ESP_ERR_NOT_SUPPORTED;
+        if (packet[15]==0x2a) {
+            const bool fsinfo = s_vfs && fat_info_sector &&
+                UsbStartup::writeWithin(packet, fat_info_sector, 1);
+            if (UsbStartup::protectedId(bridge.load()) ||
+                (!fsinfo && !UsbStartup::writeWithin(packet, volume_start, volume_count)))
+                return ESP_ERR_NOT_SUPPORTED;
+        }
         return __real_msc_bulk_transfer(dev,packet,sizeof(packet),ep);
     }
     return __real_msc_bulk_transfer(dev,data,size,ep);
@@ -492,6 +500,26 @@ static void mount_device(uint8_t address) {
         return;
     }
 
+    if (s_vfs) {
+        // FAT tables and data are writable. Never allow a FAT write to the MBR,
+        // partition boot record or its backup. Only FSInfo needs reserved space.
+        FATFS* fs = nullptr;
+        DWORD available = 0;
+        if (f_getfree("0:", &available, &fs) == FR_OK && fs && fs->n_fatent >= 2 &&
+            fs->fatbase > fs->volbase && fs->database > fs->fatbase) {
+            const uint64_t end = uint64_t(fs->database) + uint64_t(fs->n_fatent-2)*fs->csize;
+            if (end <= sectors && end > fs->database) {
+                volume_start = fs->fatbase;
+                volume_count = end - volume_start;
+                if (fs->fs_type == FS_FAT32 && fs->fatbase - fs->volbase > 1)
+                    fat_info_sector = fs->volbase + 1;
+            }
+        }
+        if (!volume_count) {
+            specs.write_capable = false;
+            issue.store("Cannot verify FAT write boundaries. Writes blocked.");
+        }
+    }
     stage.store("Mounted");
     duration.store(millis()-started.load());
     s_generation.fetch_add(1);

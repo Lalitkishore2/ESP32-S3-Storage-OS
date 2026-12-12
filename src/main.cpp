@@ -88,6 +88,7 @@ bool valid_station(const Station& value) {
 
 void report_identity() {
     const bool online = station_mode && web_started && WiFi.isConnected();
+    Serial.printf("[ACCESS] %s\n", station_mode && !station.admin[0] ? "guest" : "private");
     Serial.printf("[HUB2] %s %s %s %s\n", device_id, hostname,
                   online ? WiFi.localIP().toString().c_str() : "offline",
                   station.user[0] ? station.user : "admin");

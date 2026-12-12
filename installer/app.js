@@ -17,7 +17,9 @@ function message(text, error = false) {
   $('message').classList.toggle('error', error);
 }
 function controls() {
-  for (const el of document.querySelectorAll('button,input')) el.disabled = busy || !supported;
+  for (const el of document.querySelectorAll('button,input')) {
+    el.disabled = busy || (!supported && !el.closest('.tabs') && el.id !== 'downloadWorkspace');
+  }
   $('flash').disabled = busy || !supported || !$('consent').checked;
 }
 const secrets = [...document.querySelectorAll('.secret button')];
@@ -65,8 +67,10 @@ window.addEventListener('beforeunload', event => {
   if (busy) {event.preventDefault(); event.returnValue = true;}
 });
 
-async function action(fn) {
-  if (busy || !supported) return;
+async function action(fn, requiresSerial = true) {
+  if (busy || (requiresSerial && !supported)) return;
+  for (const button of secrets) visibility(button, false);
+  $('verified').hidden = true;
   busy = true;
   controls();
   $('local').hidden = $('open').hidden = true;
@@ -76,6 +80,7 @@ async function action(fn) {
     message(err.name === 'NotFoundError' ? 'No USB port selected.' :
       err.message + ' Close serial monitors and check the UART cable before retrying.', true);
   } finally {
+    selected = installedMac = undefined;
     busy = false;
     controls();
   }
@@ -158,6 +163,8 @@ async function install(mode = 'install') {
       }
     });
     $('progress').value = 100;
+    $('verified').textContent = 'Flash verified on ' + mac + '.';
+    $('verified').hidden = !full;
     installedAddress = mac;
     installedMac = mac.replaceAll(':','');
     selected = port;
@@ -171,8 +178,10 @@ async function install(mode = 'install') {
   // A few USB bridges stay in download mode after the loader disconnects.
   // Pulse EN and confirm a real boot even when retaining existing settings.
   await configure(setup,program?.digest);
-  if (full && !$('message').classList.contains('error'))
+  if (full && !$('message').classList.contains('error')) {
     message('Flash verified on '+installedAddress+'. '+$('message').textContent);
+    $('verified').hidden = true;
+  }
 }
 
 // Wait for a known firmware response before sending any secrets. Trim boot
@@ -183,6 +192,10 @@ function settings() {
   const fields = [$('ssid').value, $('key').value, $('admin').value];
   if (fields[1] !== $('keyAgain').value) throw Error('Wi-Fi passwords do not match.');
   if (fields[2] !== $('adminAgain').value) throw Error('Dashboard passwords do not match.');
+  if (!fields[2] && !$('guestAccess').checked)
+    throw Error('Set a dashboard password or explicitly allow public read-only access.');
+  if (fields[2] && $('guestAccess').checked)
+    throw Error('Uncheck public access to use a dashboard password.');
   const lengths = fields.map(v => encoder.encode(v).length);
   if (fields.some(v => /[\0\t\r\n]/.test(v)) || !lengths[0] || lengths[0] > 32)
     throw Error('Use a network name of 1–32 bytes and avoid tabs and line breaks.');
@@ -193,20 +206,22 @@ function settings() {
 }
 
 async function configure(save, digest, permission) {
-  const noLogin = save && !$('admin').value;
   const command = save ? encoder.encode(settings()) : undefined;
   const port = selected || await navigator.serial.requestPort();
+  selected = undefined;
   message('Identifying the connected Storage Hub…');
-  await port.open({baudRate:115200});
-  const reader = port.readable.getReader();
-  const writer = port.writable.getWriter();
   const decoder = new TextDecoder();
-  let timeout, query;
+  let timeout, query, reader, writer, opened=false;
   try {
+    await port.open({baudRate:115200});
+    opened=true;
+    reader = port.readable.getReader();
+    writer = port.writable.getWriter();
     let pending = '';
     let sent = false;
     let retries = 0;
     let saved = false;
+    let access = '';
     timeout = setTimeout(() => reader.cancel().catch(()=>{}), 50000);
     // USB bridges can leave a board in the ROM loader after installation.
     // Pulse EN with BOOT released, then wait for a complete firmware response.
@@ -226,6 +241,8 @@ async function configure(save, digest, permission) {
       const lines = pending.split('\n');
       pending = lines.pop();
       for (const line of lines) {
+        if (line.trim() === '[ACCESS] guest') access = 'Login off · public read-only access';
+        if (line.trim() === '[ACCESS] private') access = 'Login required';
         if (save && sent && !saved && line.includes('[NET] USB busy.') && retries++ < 3) {
           message('Waiting for USB storage to finish starting…');
           await pause(1500);
@@ -279,6 +296,8 @@ async function configure(save, digest, permission) {
             return;
           }
           await writer.write(command);
+          $('guestAccess').checked = false;
+          access = '';
           for (const id of ['key', 'keyAgain', 'admin', 'adminAgain']) $(id).value = '';
           sent = true;
           message('Waiting for hub-' + mac + ' to join Wi-Fi…');
@@ -288,7 +307,7 @@ async function configure(save, digest, permission) {
           $('local').href = 'http://'+host+'.local/dashboard';
           $('local').textContent = host+'.local';
           $('local').hidden = false;
-          message('hub-' + mac + ' · ID ' + user + ' · IP ' + ip + (save && noLogin ? ' · Login off' : ' · Open from the same network.'));
+          message('hub-' + mac + ' · ID ' + user + ' · IP ' + ip + (access ? ' · '+access : '') + ' · Open from the same network.');
           return;
         }
       }
@@ -297,11 +316,12 @@ async function configure(save, digest, permission) {
     clearInterval(query);
     clearTimeout(timeout);
     command?.fill(0);
-    writer.releaseLock();
-    await reader.cancel().catch(()=>{});
-    reader.releaseLock();
-    await port.close();
-    selected = installedMac = undefined;
+    writer?.releaseLock();
+    if (reader) {
+      await reader.cancel().catch(()=>{});
+      reader.releaseLock();
+    }
+    if (opened) await port.close();
   }
 }
 $('flash').onclick = () => action(install);
@@ -323,4 +343,4 @@ $('downloadWorkspace').onclick = () => action(async () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   message('Copy HUBSTORE.IMG to an NTFS test stick. Keep any existing workspace intact.');
-});
+}, false);
