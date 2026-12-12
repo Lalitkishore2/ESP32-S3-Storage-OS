@@ -1,3 +1,4 @@
+import { validateProgram } from './program.mjs';
 import { ESPLoader, Transport } from 'esptool-js';
 import { md5 } from '@noble/hashes/legacy';
 import { bytesToHex } from '@noble/hashes/utils';
@@ -84,23 +85,7 @@ async function programImage() {
   const file = $('binary').files[0];
   if (file && file.size > 0x400000) throw Error('Program exceeds 4 MiB.');
   const data = file ? new Uint8Array(await file.arrayBuffer()) : Uint8Array.from(atob(DEMO), c => c.charCodeAt(0));
-  const view = new DataView(data.buffer);
-  if (data.length < 320 || data.length > 0x400000 || data.length % 16 ||
-      data[0] !== 0xe9 || data[1] < 1 || data[1] > 16 || data[23] !== 1 ||
-      view.getUint16(12,true) !== 9 || view.getUint32(32,true) !== 0xabcd5432)
-    throw Error('Select a standalone ESP32-S3 application with an appended SHA-256.');
-  let offset = 24, checksum = 0xef;
-  for (let i=0; i<data[1]; ++i) {
-    if (offset+8 > data.length-32) throw Error('Truncated segment.');
-    const size = view.getUint32(offset+4,true);
-    offset += 8;
-    if (offset+size > data.length-32) throw Error('Invalid segment size.');
-    for (const byte of data.subarray(offset,offset+size)) checksum ^= byte;
-    offset += size;
-  }
-  const digest = bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256',data.subarray(0,-32))));
-  if ((offset | 15) !== data.length-33 || checksum !== data.at(-33) || digest !== bytesToHex(data.slice(-32)))
-    throw Error('Application integrity check failed.');
+  const digest = await validateProgram(data);
   return {data, digest, address:0x410000, name:file?.name || 'USB Inspect'};
 }
 
@@ -116,6 +101,7 @@ async function install(mode = 'install') {
   const program = mode === 'launch' ? await programImage() : null;
   const bundle = await Promise.all(images.map(loadImage));
   let fileArray = bundle;
+  let installedAddress;
   const transport = new Transport(port);
   const terminal = {clean(){}, write(){}, writeLine(){}};
   const loader = new ESPLoader({transport, baudrate:460800, terminal});
@@ -158,6 +144,7 @@ async function install(mode = 'install') {
       }
     });
     $('progress').value = 100;
+    installedAddress = mac;
     installedMac = mac.replaceAll(':','');
     selected = port;
     $('consent').checked = false;
@@ -167,7 +154,11 @@ async function install(mode = 'install') {
     try { if (loader.chip) await loader.after('hard_reset'); }
     finally { await transport.disconnect(); }
   }
-  if (setup || !full) await configure(setup,program?.digest);
+  // A few USB bridges stay in download mode after the loader disconnects.
+  // Pulse EN and confirm a real boot even when retaining existing settings.
+  await configure(setup,program?.digest);
+  if (full && !$('message').classList.contains('error'))
+    message('Flash verified on '+installedAddress+'. '+$('message').textContent);
 }
 
 // Wait for a known firmware response before sending any secrets. Trim boot
@@ -219,7 +210,7 @@ async function configure(save, digest) {
       const lines = pending.split('\n');
       pending = lines.pop();
       for (const line of lines) {
-        if (sent && !saved && line.includes('[NET] USB busy.') && retries++ < 3) {
+        if (save && sent && !saved && line.includes('[NET] USB busy.') && retries++ < 3) {
           message('Waiting for USB storage to finish starting…');
           await pause(1500);
           await writer.write(command);
