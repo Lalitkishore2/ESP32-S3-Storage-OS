@@ -36,15 +36,17 @@
 <p class="hint">Check the labels on the back of your board. Port positions vary. If COM is missing from the browser, check your cable and USB serial driver.</p>
 </aside>
 <section>
-<div class="tabs"><button id="installTab" aria-pressed="true">1 &nbsp; Install</button><button id="wifiTab" aria-pressed="false">2 &nbsp; Wi-Fi setup</button></div>
+<div class="tabs"><button id="installTab" aria-pressed="true">1 &nbsp; Install</button><button id="wifiTab" aria-pressed="false">Wi-Fi</button><button id="programTab" aria-pressed="false">Programs</button></div>
 <div id="install">
 <h2>Flash firmware</h2>
 <p>For boards with 16 MB flash and 8 MB octal PSRAM. Select the USB port of the board you want to install.</p>
 <div class="build"><b>Storage Hub</b><code id="version"></code></div>
+<label class="check"><input type="checkbox" id="setup">Set Wi-Fi and dashboard login during installation</label>
+<div id="inline"></div>
 <label class="check"><input type="checkbox" id="consent">I have backed up my code. Flashing replaces the current program and partition layout. Settings and old data may remain.</label>
 <button class="primary" id="flash" disabled>Choose USB port &amp; install</button>
 </div>
-<form id="wifi" hidden autocomplete="off">
+<div id="settings"><form id="wifi" hidden autocomplete="off">
 <h2>Join a Wi-Fi network</h2>
 <p>Use a trusted 2.4 GHz network. Settings go directly to the selected board over USB and persist after restart.</p>
 <label>Network name<input id="ssid" required maxlength="32" autocomplete="off"></label>
@@ -53,16 +55,29 @@
 <div class="secret"><label for="keyAgain">Re-enter Wi-Fi password</label>
 <div><input id="keyAgain" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="keyAgain" aria-label="Show re-enter wi-fi password">Show</button></div></div>
 <p class="hint">Leave both Wi-Fi fields blank only for an open network. Protected networks require 8–63 bytes.</p>
+<label>Login ID<input id="user" required maxlength="20" placeholder="office" autocomplete="off" spellcheck="false"></label>
+<p class="hint">Choose a different ID for each board. Use lowercase letters, numbers and internal hyphens.</p>
+<label class="check"><input type="checkbox" id="directory">Make this the main board at storage.local (only one per network)</label>
+<p class="hint" id="address"></p>
 <div class="secret"><label for="admin">New dashboard password</label>
 <div><input id="admin" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="admin" aria-label="Show new dashboard password">Show</button></div></div>
 <div class="secret"><label for="adminAgain">Re-enter dashboard password</label>
 <div><input id="adminAgain" type="password" maxlength="63" autocomplete="new-password" spellcheck="false"><button type="button" aria-controls="adminAgain" aria-label="Show re-enter dashboard password">Show</button></div></div>
-<p class="hint">Use a unique password up to 63 bytes and sign in as <b>admin</b>. Leave both dashboard fields blank to turn off login. Anyone on the network who can reach the board can then browse and download files. HTTP traffic is unencrypted.</p>
+<p class="hint">Use a unique password up to 63 bytes and sign in with your ID. Leave both dashboard fields blank to turn off login. Anyone on the network who can reach the board can then browse and download files. HTTP traffic is unencrypted.</p>
 <button class="primary" id="save">Save to board &amp; restart</button>
 <button type="button" id="status">Find dashboard over USB</button>
-</form>
+</form></div>
+<div id="program" hidden>
+<h2>Switch programs</h2>
+<p>Safely eject and unplug storage first. Use the COM cable. Storage OS stays in slot 0. Installing a program replaces slot 1, including any previous OTA backup.</p>
+<label>Optional ESP32-S3 application (.bin)<input type="file" id="binary" accept=".bin"></label>
+<p class="hint">Leave empty for USB Inspect. Only use trusted apps. They have full access to flash, settings and connected drives.</p>
+<button class="primary" id="launch">Install and start program</button>
+<p>In USB Inspect, hold BOOT for two seconds and release to return. For other apps, use the button below to select Storage OS over USB.</p>
+<button id="restore">Return to Storage OS</button>
+</div>
 <div class="feedback" role="status"><progress id="progress" max="100" value="0" hidden></progress>
-<div id="message">Ready to connect</div><a hidden id="open" target="_blank" rel="noopener noreferrer">Open dashboard ↗</a></div>
+<div id="message">Ready to connect</div><a hidden id="local" target="_blank" rel="noopener noreferrer"></a> <a hidden id="open" target="_blank" rel="noopener noreferrer">Open dashboard ↗</a></div>
 </section>
 </main>
 </body></html>

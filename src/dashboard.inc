@@ -88,7 +88,7 @@ async function status(){
     mount_failed:'Could not mount USB storage',fault:'USB host error',mounting:'Mounting USB storage'
   }[s.usbState]||'No USB volume mounted');
   document.title=s.device+' | Storage Hub';
-  const metrics=[['Device',s.device],['Flash',mib(s.flash)],['Free internal heap',s.heap.toLocaleString()+' B'],
+  const metrics=[['Login ID',s.login],['IP address',s.ip],['Local address',s.station?s.device+'.local':s.device],['Storage CPU',s.cpuMHz+' MHz'],['Flash',mib(s.flash)],['Free internal heap',s.heap.toLocaleString()+' B'],
     ['Largest heap block',s.largestHeap.toLocaleString()+' B'],['Free PSRAM',mib(s.freePsram)+' of '+mib(s.psram)],
     ['Largest PSRAM block',mib(s.largestPsram)],['Cached / dirty pages',s.pages+' / '+s.dirty],
     ['Cache hits / misses',s.hits+' / '+s.misses],['Boot slot',s.slot],['Firmware update',s.ota],['Uptime',s.uptime+' s'],

@@ -62,3 +62,8 @@ aside a{color:#85efc7}
 .connections dt{border-radius:5px;text-align:center;font:700 13px ui-monospace,monospace;padding:4px;background:#e7edeb;color:#465852}
 @media(max-width:920px){aside,section{padding:24px}}
 @media(max-width:760px){.board{max-width:330px;margin:16px auto}.photos img{aspect-ratio:.55}}
+
+[hidden]{display:none!important}
+.tabs button{padding-inline:6px;flex:1}
+#binary{max-width:100%}
+.feedback{overflow-wrap:anywhere}

@@ -29,15 +29,26 @@ function visibility(button, show) {
 for (const button of secrets) {
   button.onclick = () => visibility(button, $(button.getAttribute('aria-controls')).type === 'password');
 }
-function tab(wifi) {
+function tab(name) {
   for (const button of secrets) visibility(button, false);
-  $('install').hidden = wifi;
-  $('wifi').hidden = !wifi;
-  $('wifiTab').setAttribute('aria-pressed', String(wifi));
-  $('installTab').setAttribute('aria-pressed', String(!wifi));
+  const inline = name === 'install' && $('setup').checked;
+  $(inline ? 'inline' : 'settings').append($('wifi'));
+  for (const id of ['install','wifi','program']) {
+    $(id).hidden = id !== name && !(inline && id === 'wifi');
+    $(id+'Tab').setAttribute('aria-pressed', String(id === name));
+  }
+  $('save').hidden = $('status').hidden = inline;
 }
-$('installTab').onclick = () => tab(false);
-$('wifiTab').onclick = () => tab(true);
+for (const id of ['install','wifi','program']) $(id+'Tab').onclick = () => tab(id);
+$('setup').onchange = () => tab('install');
+function hostname() {
+  return $('directory').checked ? 'storage' : 'storage-' + ($('user').value || 'office');
+}
+function preview() {
+  $('address').textContent = hostname()+'.local on networks with mDNS. Use the IP address if local names fail.';
+}
+$('user').oninput = $('directory').onchange = preview;
+preview();
 $('consent').onchange = controls;
 $('version').textContent = images.at(-1).sha256.slice(0, 12);
 controls();
@@ -50,7 +61,7 @@ async function action(fn) {
   if (busy || !supported) return;
   busy = true;
   controls();
-  $('open').hidden = true;
+  $('local').hidden = $('open').hidden = true;
   $('progress').hidden = true;
   try { await fn(); }
   catch (err) {
@@ -66,16 +77,45 @@ async function loadImage({name, address, sha256, size, encoded}) {
   const data = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
   const digest = bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256', data)));
   if (data.length !== size || digest !== sha256) throw Error('Image integrity check failed for ' + name);
-  return {address, data};
+  return {address, data, name};
 }
 
-async function install() {
-  if (!$('consent').checked) return;
+async function programImage() {
+  const file = $('binary').files[0];
+  if (file && file.size > 0x400000) throw Error('Program exceeds 4 MiB.');
+  const data = file ? new Uint8Array(await file.arrayBuffer()) : Uint8Array.from(atob(DEMO), c => c.charCodeAt(0));
+  const view = new DataView(data.buffer);
+  if (data.length < 320 || data.length > 0x400000 || data.length % 16 ||
+      data[0] !== 0xe9 || data[1] < 1 || data[1] > 16 || data[23] !== 1 ||
+      view.getUint16(12,true) !== 9 || view.getUint32(32,true) !== 0xabcd5432)
+    throw Error('Select a standalone ESP32-S3 application with an appended SHA-256.');
+  let offset = 24, checksum = 0xef;
+  for (let i=0; i<data[1]; ++i) {
+    if (offset+8 > data.length-32) throw Error('Truncated segment.');
+    const size = view.getUint32(offset+4,true);
+    offset += 8;
+    if (offset+size > data.length-32) throw Error('Invalid segment size.');
+    for (const byte of data.subarray(offset,offset+size)) checksum ^= byte;
+    offset += size;
+  }
+  const digest = bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256',data.subarray(0,-32))));
+  if ((offset | 15) !== data.length-33 || checksum !== data.at(-33) || digest !== bytesToHex(data.slice(-32)))
+    throw Error('Application integrity check failed.');
+  return {data, digest, address:0x410000, name:file?.name || 'USB Inspect'};
+}
+
+async function install(mode = 'install') {
+  const full = mode === 'install';
+  if (full && !$('consent').checked) return;
+  const setup = full && $('setup').checked;
+  if (setup) settings();
   selected = undefined;
   installedMac = undefined;
   const port = await navigator.serial.requestPort();
   message('Checking firmware files…');
-  const fileArray = await Promise.all(images.map(loadImage));
+  const program = mode === 'launch' ? await programImage() : null;
+  const bundle = await Promise.all(images.map(loadImage));
+  let fileArray = bundle;
   const transport = new Transport(port);
   const terminal = {clean(){}, write(){}, writeLine(){}};
   const loader = new ESPLoader({transport, baudrate:460800, terminal});
@@ -89,13 +129,24 @@ async function install() {
     if (security.flags & 5 || security.flashCryptCnt)
       throw Error('Protected devices require their original provisioning tools.');
     const mac = (await loader.chip.readMac(loader)).toLowerCase();
-    if (!confirm('Flash ESP32-S3 ' + mac + '?\n\nThis will overwrite the existing program, bootloader and partition table. Your current code will stop running. Back up anything you need first.\n\nThis does not securely erase all stored data. Continue?')) {
+    if (!full) {
+      for (const {address,data} of [bundle[1],bundle[3]]) {
+        if (await loader.flashMd5sum(address,data.length) !== bytesToHex(md5(data)))
+          throw Error('Storage OS or partition layout differs. Use the matching installer for this board.');
+      }
+      // Reset boot selection before touching slot 1, even if power fails during upload.
+      fileArray = program ? [bundle[2], program] : [bundle[2]];
+    }
+    const prompt = program ? 'Replace slot 1 on ' + mac + ' and start ' + program.name +
+      '?\\nOnly continue with a trusted program. It can erase Storage OS and access all data.' :
+      'Select Storage OS on ' + mac + '? This resets OTA boot selection.';
+    if (!confirm(!full ? prompt : 'Flash ESP32-S3 ' + mac + '?\n\nThis will overwrite the existing program, bootloader and partition table. Your current code will stop running. Back up anything you need first.\n\nThis does not securely erase all stored data. Continue?')) {
       message('Installation cancelled. No flash written.');
       return;
     }
     $('progress').hidden = false;
     $('progress').value = 0;
-    const sizes = images.map(i => i.size);
+    const sizes = fileArray.map(i => i.data.length);
     const sum = list => list.reduce((a,b) => a+b,0);
     await loader.writeFlash({
       fileArray, flashMode:'keep', flashFreq:'keep', flashSize:'keep',
@@ -103,39 +154,42 @@ async function install() {
       reportProgress(index, written, total) {
         const fraction = Math.min(1, written / Math.max(1,total));
         $('progress').value = 99*(sum(sizes.slice(0,index))+fraction*sizes[index])/sum(sizes);
-        message('Writing and verifying ' + images[index].name + ' · ' + mac);
+        message('Writing and verifying ' + fileArray[index].name + ' · ' + mac);
       }
     });
     $('progress').value = 100;
     installedMac = mac.replaceAll(':','');
     selected = port;
     $('consent').checked = false;
-    tab(true);
+    if (full) tab('wifi');
     message('Flash verified on ' + mac + '. Keep the board connected for Wi-Fi setup.');
   } finally {
     try { if (loader.chip) await loader.after('hard_reset'); }
     finally { await transport.disconnect(); }
   }
+  if (setup || !full) await configure(setup,program?.digest);
 }
 
 // Wait for a known firmware response before sending any secrets. Trim boot
 // output to a bounded window and never render raw UART bytes in the page.
-async function configure(save) {
-  let command, noLogin;
-  if (save) {
-    const fields = [$('ssid').value, $('key').value, $('admin').value];
-    if (fields[1] !== $('keyAgain').value) return message('Wi-Fi passwords do not match.', true);
-    if (fields[2] !== $('adminAgain').value) return message('Dashboard passwords do not match.', true);
-    const lengths = fields.map(v => encoder.encode(v).length);
-    if (fields.some(v => /[\0\t\r\n]/.test(v)) || !lengths[0] || lengths[0] > 32)
-      return message('Use a network name of 1–32 bytes and avoid tabs and line breaks.', true);
-    if (lengths[1] && (lengths[1] < 8 || lengths[1] > 63))
-      return message('Use 8–63 bytes for Wi-Fi or leave both fields blank for an open network.', true);
-    if (lengths[2] > 63) return message('The dashboard password exceeds 63 bytes.', true);
-    noLogin = !fields[2];
-    command = encoder.encode((fields[2] ? 'STA\t' : 'PUBLIC\t') + fields.join('\t') + '\n');
-    for (const button of secrets) visibility(button, false);
-  }
+function settings() {
+  const user = $('user').value;
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/.test(user)) throw Error('Enter a valid login ID.');
+  const fields = [$('ssid').value, $('key').value, $('admin').value];
+  if (fields[1] !== $('keyAgain').value) throw Error('Wi-Fi passwords do not match.');
+  if (fields[2] !== $('adminAgain').value) throw Error('Dashboard passwords do not match.');
+  const lengths = fields.map(v => encoder.encode(v).length);
+  if (fields.some(v => /[\0\t\r\n]/.test(v)) || !lengths[0] || lengths[0] > 32)
+    throw Error('Use a network name of 1–32 bytes and avoid tabs and line breaks.');
+  if (lengths[1] && (lengths[1] < 8 || lengths[1] > 63))
+    throw Error('Use 8–63 bytes for Wi-Fi or leave both fields blank for an open network.');
+  if (lengths[2] > 63) throw Error('The dashboard password exceeds 63 bytes.');
+  return [fields[2] ? 'USER' : 'GUEST',user,Number($('directory').checked),...fields].join('\t')+'\n';
+}
+
+async function configure(save, digest) {
+  const noLogin = save && !$('admin').value;
+  const command = save ? encoder.encode(settings()) : undefined;
   const port = selected || await navigator.serial.requestPort();
   message('Identifying the connected Storage Hub…');
   await port.open({baudRate:115200});
@@ -173,10 +227,24 @@ async function configure(save) {
         }
         if (line.includes('Invalid settings') || line.includes('USB busy')) throw Error('Board could not save settings.');
         if (line.includes('[NET] Settings saved.')) saved = true;
-        const match = line.trim().match(/^\[NET\] hub-([a-f0-9]{12})(?:\.local http:\/\/(\d{1,3}(?:\.\d{1,3}){3})\/| (?:connecting|setup))$/);
+        if (digest && sent && line.startsWith('[APP]')) {
+          if (!line.includes('Starting app1.')) throw Error('Program launch refused by Storage OS.');
+          message('Program verified and selected. Restarting into slot 1.');
+          return;
+        }
+        const match = line.trim().match(/^\[HUB2\] hub-([a-f0-9]{12}) ([a-z0-9-]{1,31}) (offline|\d{1,3}(?:\.\d{1,3}){3}) ([a-z0-9-]{1,20})$/);
+        if (!save && !digest && /^\[NET\] hub-[a-f0-9]{12} setup$/.test(line.trim())) {
+          message('Storage OS is ready for Wi-Fi setup.');
+          return;
+        }
         if (!match) continue;
-        const [, mac, ip] = match;
+        const [, mac, host, ip, user] = match;
         if (installedMac && mac !== installedMac) throw Error('The attached board changed. Select it again.');
+        if (digest) {
+          if (!sent) await writer.write(encoder.encode('RUN\t'+digest+'\n'));
+          sent = true;
+          continue;
+        }
         if (save && !sent) {
           const warning = (!$('key').value ? '\n\nThe board will join an open Wi-Fi network.' : '') +
             (!$('admin').value ? '\n\nDashboard login will be OFF. Anyone who can reach the board can browse and download files.' : '');
@@ -188,13 +256,13 @@ async function configure(save) {
           for (const id of ['key', 'keyAgain', 'admin', 'adminAgain']) $(id).value = '';
           sent = true;
           message('Waiting for hub-' + mac + ' to join Wi-Fi…');
-        } else if (ip && (!save || saved) && ip.split('.').every(n => Number(n)<=255)) {
+        } else if (ip !== 'offline' && (!save || (saved && user === $('user').value && host === hostname())) && ip.split('.').every(n => Number(n)<=255)) {
           $('open').href = 'http://' + ip + '/';
           $('open').hidden = false;
-          message('hub-' + mac + '.local · ' + ip + (save && noLogin ? ' · Login off' : ' · Open from the same network.'));
-          return;
-        } else if (!save && line.trim().endsWith(' setup')) {
-          message('hub-' + mac + ' is ready for Wi-Fi setup.');
+          $('local').href = 'http://'+host+'.local/dashboard';
+          $('local').textContent = host+'.local';
+          $('local').hidden = false;
+          message('hub-' + mac + ' · ID ' + user + ' · IP ' + ip + (save && noLogin ? ' · Login off' : ' · Open from the same network.'));
           return;
         }
       }
@@ -211,5 +279,6 @@ async function configure(save) {
   }
 }
 $('flash').onclick = () => action(install);
-$('wifi').onsubmit = event => {event.preventDefault(); action(() => configure(true));};
+for (const mode of ['launch','restore']) $(mode).onclick = () => action(() => install(mode));
+$('wifi').onsubmit = event => {event.preventDefault(); if (!$('save').hidden) action(() => configure(true));};
 $('status').onclick = () => action(() => configure(false));

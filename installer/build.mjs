@@ -20,8 +20,9 @@ for (const [address, name, limit] of [
   images.push({address, name, encoded:data.toString('base64'), size:data.length, sha256:createHash('sha256').update(data).digest('hex')});
 
 }
+const demo = await readFile('../.pio/build/usb-inspect/firmware.bin');
 const result = await build({entryPoints:['app.js'], bundle:true, minify:true, target:'es2022',
-  write:false, define:{IMAGES:JSON.stringify(images)}, legalComments:'inline'});
+  write:false, define:{DEMO:JSON.stringify(demo.toString('base64')),IMAGES:JSON.stringify(images)}, legalComments:'inline'});
 const js = result.outputFiles[0].text;
 const css = (await readFile('style.css', 'utf8')).replaceAll('\r\n','\n');
 const hash = text => "'sha256-" + createHash('sha256').update(text).digest('base64') + "'";

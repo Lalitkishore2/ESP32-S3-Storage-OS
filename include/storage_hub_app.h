@@ -7,4 +7,6 @@ namespace StorageHubApp {
 bool begin();
 void poll();
 bool eject();
+// For programs installed in app1 by the USB installer. Restarts on success.
+bool returnToStorage();
 }

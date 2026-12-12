@@ -4,6 +4,7 @@
 #include <ESPmDNS.h>
 #include <cstring>
 #include <esp_flash.h>
+#include <esp_ota_ops.h>
 #include <esp32s3/spiram.h>
 #include <mbedtls/platform_util.h>
 #include "config.h"
@@ -21,18 +22,21 @@ struct Credentials {
 
 Credentials credentials{};
 bool web_started;
-char hostname[24];
+char hostname[32];
+char device_id[17];
 struct Station {
     char ssid[33];
     char key[64];
     char admin[64];
+    // Append fields so the old 161-byte NVS record can be read unchanged.
+    char user[21];
+    uint8_t directory;
 };
+static_assert(offsetof(Station, user) == 161, "Legacy station layout changed");
 Station station{};
 bool station_mode;
 uint32_t last_attempt;
 IPAddress announced;
-
-
 
 bool valid_password(const char* value) {
     const size_t length = strnlen(value, 64);
@@ -66,15 +70,30 @@ bool start_network() {
     return true;
 }
 
+bool valid_user(const char* id) {
+    const size_t n = strnlen(id, 21);
+    if (!n || n > 20 || id[0] == '-' || id[n - 1] == '-') return false;
+    return strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789-") == n;
+}
+
 bool valid_station(const Station& value) {
     const auto n = strnlen(value.key, sizeof(value.key));
     const size_t admin = strnlen(value.admin, sizeof(value.admin));
-    return value.ssid[0] && strnlen(value.ssid, sizeof(value.ssid)) <= 32 &&
+    return value.directory <= 1 && (!value.user[0] ? !value.directory : valid_user(value.user)) &&
+           value.ssid[0] && strnlen(value.ssid, sizeof(value.ssid)) <= 32 &&
            (n == 0 || (n >= 8 && n <= 63)) && admin <= 63 &&
            !strpbrk(value.admin, "\t\r\n");
 }
 
+void report_identity() {
+    const bool online = station_mode && web_started && WiFi.isConnected();
+    Serial.printf("[HUB2] %s %s %s %s\n", device_id, hostname,
+                  online ? WiFi.localIP().toString().c_str() : "offline",
+                  station.user[0] ? station.user : "admin");
+}
+
 void report_station() {
+    report_identity();
     Serial.printf("[NET] %s.local http://%s/\n", hostname, WiFi.localIP().toString().c_str());
 }
 
@@ -87,7 +106,8 @@ void poll_station() {
         }
         return;
     }
-    if (!web_started) web_started = web_server_init(station.admin, true);
+    if (!web_started) web_started = web_server_init(station.admin, true,
+        station.user[0] ? station.user : "admin", station.directory);
     if (web_started && announced != WiFi.localIP()) {
         announced = WiFi.localIP();
         static bool mdns_started;
@@ -98,7 +118,18 @@ void poll_station() {
     }
 }
 
-bool save_station(char* ssid, bool public_read) {
+bool save_station(char* ssid, bool public_read, bool named) {
+    Station next{};
+    if (named) {
+        // USER / GUEST, login ID, main-board flag, SSID, key, password.
+        char* flag = strchr(ssid, '\t');
+        if (!flag) return false;
+        *flag++ = 0;
+        if (!valid_user(ssid) || (*flag != '0' && *flag != '1') || flag[1] != '\t') return false;
+        strcpy(next.user, ssid);
+        next.directory = *flag == '1';
+        ssid = flag + 2;
+    }
     char* key = strchr(ssid, '\t');
     if (!key) return false;
     *key++ = 0;
@@ -108,7 +139,6 @@ bool save_station(char* ssid, bool public_read) {
     // An incomplete password-bearing STA command must never disable login.
     if (public_read != (*admin == 0)) return false;
     if (strlen(ssid) > 32 || strlen(key) > 63 || strlen(admin) > 63) return false;
-    Station next{};
     strcpy(next.ssid, ssid);
     strcpy(next.key, key);
     strcpy(next.admin, admin);
@@ -119,8 +149,41 @@ bool save_station(char* ssid, bool public_read) {
     return saved;
 }
 
+// Physical UART only. Check the selected app against the image trailer that
+// the installer verified. A digest checks integrity, not publisher identity.
+void launch_program(const char* expected) {
+    const auto* running = esp_ota_get_running_partition();
+    const auto* target = esp_partition_find_first(ESP_PARTITION_TYPE_APP,
+        ESP_PARTITION_SUBTYPE_APP_OTA_1, "app1");
+    uint8_t digest[32];
+    if (!running || running->address != 0x10000 || !target || target->address != 0x410000 ||
+        target->size != 0x400000 || strlen(expected) != 64 ||
+        esp_partition_get_sha256(target, digest) != ESP_OK) {
+        Serial.println("[APP] Invalid slot or image.");
+        return;
+    }
+    char hex[65];
+    for (unsigned i = 0; i < sizeof(digest); ++i) snprintf(hex + 2*i, 3, "%02x", digest[i]);
+    if (strcmp(hex, expected)) {
+        Serial.println("[APP] Image digest mismatch.");
+        return;
+    }
+    UsbStorageLock lock;
+    if (!lock || (is_usb_mounted() && !usb_eject())) {
+        Serial.println("[APP] Storage busy. Eject and retry.");
+        return;
+    }
+    if (esp_ota_set_boot_partition(target) != ESP_OK) {
+        Serial.println("[APP] Boot selection failed.");
+        return;
+    }
+    Serial.println("[APP] Starting app1.");
+    Serial.flush();
+    ESP.restart();
+}
+
 void poll_provisioning() {
-    static char line[176];
+    static char line[208];
     static size_t length;
     static bool overflow;
     while (Serial.available()) {
@@ -135,15 +198,19 @@ void poll_provisioning() {
         line[length] = 0;
         char* separator = static_cast<char*>(memchr(line, ' ', length));
         const bool complete = !overflow && !memchr(line, 0, length);
+        const bool named = !strncmp(line, "USER\t", 5) || !strncmp(line, "GUEST\t", 6);
         if (complete && !strcmp(line, "STATUS")) {
-            if (station_mode && web_started && WiFi.isConnected()) report_station();
-            else Serial.printf("[NET] %s %s\n", hostname, station_mode ? "connecting" : "setup");
-        } else if (complete && (!strncmp(line, "STA\t", 4) || !strncmp(line, "PUBLIC\t", 7))) {
-            const bool public_read = line[0] == 'P';
+            report_identity();
+            if (!station_mode || !web_started || !WiFi.isConnected()) Serial.printf("[NET] %s %s\n", hostname, station_mode ? "connecting" : "setup");
+        } else if (complete && !strncmp(line, "RUN\t", 4)) {
+            launch_program(line + 4);
+        } else if (complete && (named || !strncmp(line, "STA\t", 4) || !strncmp(line, "PUBLIC\t", 7))) {
+            const bool public_read = line[0] == 'P' || line[0] == 'G';
+            char* separator_tab = strchr(line, '\t');
             UsbStorageLock lock;
             if (!lock || (is_usb_mounted() && !usb_eject())) {
                 Serial.println("[NET] USB busy. Try again.");
-            } else if (save_station(line + (public_read ? 7 : 4), public_read)) {
+            } else if (save_station(separator_tab + 1, public_read, named)) {
                 Serial.println("[NET] Settings saved. Restarting.");
                 Serial.flush();
                 ESP.restart();
@@ -175,6 +242,10 @@ void poll_provisioning() {
 
 void setup() {
     Serial.begin(115200);
+    // Use the rated clock. Leave brownout, watchdog and hardware protections intact.
+    if (getCpuFrequencyMhz() != 240 && !setCpuFrequencyMhz(240))
+        Serial.println("[SYS] Could not select 240 MHz.");
+    Serial.printf("[SYS] Storage mode, CPU %u MHz\n", getCpuFrequencyMhz());
     WiFi.persistent(false);
     WiFi.mode(WIFI_OFF);
     uint32_t flash_size = 0;
@@ -189,13 +260,18 @@ void setup() {
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(hostname, sizeof(hostname), "hub-%02x%02x%02x%02x%02x%02x",
              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    WiFi.setHostname(hostname);
+    strlcpy(device_id, hostname, sizeof(device_id));
     Preferences prefs;
     const bool stored = prefs.begin("storage-auth", true);
-    if (stored && prefs.getBytesLength("station") == sizeof(station) &&
-        prefs.getBytes("station", &station, sizeof(station)) == sizeof(station)) {
+    const size_t length = stored ? prefs.getBytesLength("station") : 0;
+    if ((length == sizeof(station) || length == offsetof(Station, user)) &&
+        prefs.getBytes("station", &station, length) == length) {
         station_mode = valid_station(station);
     }
+    if (!station_mode) station = {};
+    if (station.directory) strlcpy(hostname, "storage", sizeof(hostname));
+    else if (station.user[0]) snprintf(hostname, sizeof(hostname), "storage-%s", station.user);
+    WiFi.setHostname(hostname);
     if (stored && !station_mode &&
         prefs.getBytesLength("credentials") == sizeof(credentials)) {
         if (prefs.getBytes("credentials", &credentials, sizeof(credentials)) != sizeof(credentials)) {
@@ -206,6 +282,7 @@ void setup() {
     if (station_mode) {
         WiFi.mode(WIFI_STA);
         WiFi.setAutoReconnect(true);
+        WiFi.setSleep(false);
         WiFi.begin(station.ssid, *station.key ? station.key : nullptr);
         last_attempt = millis();
         Serial.printf("[NET] %s connecting\n", hostname);

@@ -30,6 +30,8 @@ constexpr uint32_t max_transfer_ms = 180000;
 uint8_t admin_digest[32];
 char expected_host[16];
 bool station_session;
+bool directory_host;
+char account[21];
 bool public_read;
 uint32_t last_failed_auth;
 unsigned failed_auth;
@@ -67,7 +69,7 @@ bool authorized(httpd_req_t* req) {
         reject(req, "429 Too Many Requests", "Retry after ten seconds.");
         return false;
     }
-    char provided[100]{};
+    char provided[124]{};
     const bool header_ok = httpd_req_get_hdr_value_str(req, "Authorization", provided,
                                                      sizeof(provided)) == ESP_OK;
     if (header_ok && strncasecmp(provided, "Basic ", 6) == 0) memcpy(provided, "Basic ", 6);
@@ -82,7 +84,7 @@ bool authorized(httpd_req_t* req) {
         ++failed_auth;
         last_failed_auth = now;
         httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"Storage Hub\"");
-        reject(req, "401 Unauthorized", "Sign in as admin.");
+        reject(req, "401 Unauthorized", "Enter the board login ID and password.");
         return false;
     }
     if (req->method != HTTP_GET) {
@@ -105,12 +107,54 @@ bool authorized(httpd_req_t* req) {
     return true;
 }
 
+// The directory never accepts passwords or forwards Authorization headers.
+// Each destination authenticates the browser on its own origin.
+esp_err_t directory_page(httpd_req_t* req) {
+    char host[40];
+    if (!directory_host ||
+        httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
+        (strcasecmp(host, "storage.local") && WiFi.localIP().toString() != host))
+        return reject(req, "404 Not Found", "Directory unavailable.");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
+    httpd_resp_set_hdr(req, "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        "base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    // Only lower-case DNS-label characters are permitted in account.
+    const char* begin = R"DIR(<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Choose a Storage Hub</title>
+<style>body{background:#103934;font:17px/1.55 system-ui;color:#153735;margin:0}
+main{max-width:410px;margin:10vh auto;background:white;padding:32px;border-radius:20px}
+input,button{display:block;font:inherit;padding:12px;width:100%;box-sizing:border-box;margin:12px 0;border:1px solid #abbbb8;border-radius:8px}
+button{background:#08634d;color:white;cursor:pointer}p{font-size:15px}</style>
+<main><h1>Open a Storage Hub</h1><form><label>Board login ID
+<input id="id" required maxlength="20" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocomplete="username" autocapitalize="none"></label>
+<button>Continue to board</button></form><p>Check the address before entering your ID and password on the selected board. Use a trusted local network.</p></main>
+<script>document.querySelector("form").onsubmit=e=>{e.preventDefault();
+const id=document.getElementById("id").value;
+if(!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(id))return;
+location.assign(id===")DIR";
+    const char* end = R"DIR(" ? "/dashboard" : "http://storage-"+id+".local/")}</script></html>)DIR";
+    if (httpd_resp_sendstr_chunk(req, begin) != ESP_OK ||
+        httpd_resp_sendstr_chunk(req, account) != ESP_OK ||
+        httpd_resp_sendstr_chunk(req, end) != ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(req, nullptr, 0);
+}
+
 esp_err_t index(httpd_req_t* req) {
     if (!authorized(req)) return ESP_FAIL;
     httpd_resp_set_hdr(req, "Content-Security-Policy",
                       "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
                       "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     return reply(req, "200 OK", dashboard, "text/html; charset=utf-8");
+}
+
+esp_err_t home(httpd_req_t* req) {
+    char host[40];
+    if (directory_host && httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) == ESP_OK &&
+        !strcasecmp(host, "storage.local")) return directory_page(req);
+    return index(req);
 }
 
 esp_err_t stats(httpd_req_t* req) {
@@ -120,13 +164,14 @@ esp_err_t stats(httpd_req_t* req) {
     const esp_partition_t* running = esp_ota_get_running_partition();
     const uint64_t total = lock ? get_usb_total_bytes() : 0;
     const uint64_t free = lock ? get_usb_free_bytes() : 0;
-    char json[640];
+    char json[800];
     snprintf(json, sizeof(json),
-             "{\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
+             "{\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
              ",\"flash\":%u,\"heap\":%u,\"largestHeap\":%u,\"psram\":%u,"
              "\"freePsram\":%u,\"largestPsram\":%u,\"pages\":%u,\"dirty\":%u,"
              "\"hits\":%u,\"misses\":%u,\"resetReason\":%d,\"uptime\":%lu,\"slot\":\"%s\",\"ota\":\"%s\"}",
-             station_session ? WiFi.getHostname() : WiFi.softAPSSID().c_str(), is_usb_mounted() ? "true" : "false", lock && usb_ntfs() ? "true" : "false", station_session ? "true" : "false", usb_mount_state(), total, free,
+             account, (station_session ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
+             getCpuFrequencyMhz(), station_session ? WiFi.getHostname() : WiFi.softAPSSID().c_str(), is_usb_mounted() ? "true" : "false", lock && usb_ntfs() ? "true" : "false", station_session ? "true" : "false", usb_mount_state(), total, free,
              ESP.getFlashChipSize(), ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
              ESP.getPsramSize(), ESP.getFreePsram(), ESP.getMaxAllocPsram(),
              cache.used_pages, cache.dirty_pages, cache.hits, cache.misses,
@@ -381,11 +426,11 @@ esp_err_t eject(httpd_req_t* req) {
 }
 }
 
-bool web_server_init(const char* admin_password, bool station) {
-    char plain[71];
-    int length = snprintf(plain, sizeof(plain), "admin:%s", admin_password);
+bool web_server_init(const char* admin_password, bool station, const char* user, bool directory) {
+    char plain[86];
+    int length = snprintf(plain, sizeof(plain), "%s:%s", user, admin_password);
     size_t encoded = 0;
-    char authorization[100] = "Basic ";
+    char authorization[124] = "Basic ";
     if (length <= 0 || static_cast<size_t>(length) >= sizeof(plain)) return false;
     int result = mbedtls_base64_encode(reinterpret_cast<unsigned char*>(authorization + 6),
                                        sizeof(authorization) - 6, &encoded,
@@ -397,6 +442,8 @@ bool web_server_init(const char* admin_password, bool station) {
         : -1;
     mbedtls_platform_zeroize(authorization, sizeof(authorization));
     if (hashed != 0) return false;
+    strlcpy(account, user, sizeof(account));
+    directory_host = station && directory;
     station_session = station;
     public_read = station && !*admin_password;
     strlcpy(expected_host, (station ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(), sizeof(expected_host));
@@ -404,13 +451,16 @@ bool web_server_init(const char* admin_password, bool station) {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = HTTP_PORT;
     config.stack_size = 12288;
-    config.max_uri_handlers = 11;
+    config.max_uri_handlers = 13;
+    config.lru_purge_enable = true;
     config.max_open_sockets = 4;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 5;
     if (httpd_start(&server, &config) != ESP_OK) return false;
     const httpd_uri_t routes[] = {
-        {"/", HTTP_GET, index, nullptr},
+        {"/", HTTP_GET, home, nullptr},
+        {"/dashboard", HTTP_GET, index, nullptr},
+        {"/choose", HTTP_GET, directory_page, nullptr},
         {"/api/stats", HTTP_GET, stats, nullptr},
         {"/api/list", HTTP_GET, list_files, nullptr},
         {"/api/download", HTTP_GET, download, nullptr},
