@@ -15,12 +15,14 @@ flowchart LR
   Lock --> FAT[FAT via ESP-IDF]
   Lock --> Extra[Experimental exFAT and ext4 adapters]
   Lock --> Reader[Read-only NTFS or exFAT reader]
+  Lock --> Writer[NTFS-3G after write authorization]
+  Writer --> USB
   FAT --> USB[One native USB mass-storage device]
   Extra --> USB
   Reader --> USB
 ```
 
-Only one storage backend is active at a time. The [volume adapters](../src/filesystems/README.md) operate within the selected partition. Supported exFAT and ext4 volumes start in read-only mode and reopen on an authorized write transition. Protected bridge IDs use the sector reader only.
+Only one storage backend is active at a time. The [volume adapters](../src/filesystems/README.md) operate within the selected partition. Supported exFAT and ext4 volumes start in read-only mode and reopen on an authorized write transition. On [compatible NTFS volumes](STORAGE.md#direct-ntfs-writes), enabling writes switches from the sector reader to NTFS-3G. Locking the drive closes the writer and reloads the file table for the reader. Protected bridge IDs use the sector reader only.
 
 Setup initializes the cache and USB event tasks independently of Wi-Fi and media. The mount task owns the VFS and device handle. File operations take the lifecycle mutex. Page operations take that mutex before the cache mutex. The callback marks physical removal immediately, and teardown waits for file handles to close. A partial driver cleanup error requires a reboot.
 

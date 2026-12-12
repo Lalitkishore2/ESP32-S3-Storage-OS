@@ -2,7 +2,28 @@
 
 Rotate all Wi-Fi credentials that appeared in earlier revisions. Public Git history and existing firmware images can retain them. Treat flash backups as private.
 
-The network starts after physical UART provisioning. The default build stores credentials in unencrypted NVS. HTTP Basic provides no application-layer encryption, so use the hotspot with trusted clients only. The standalone hotspot requires login. In shared Wi-Fi mode, selecting public access with a blank dashboard password permits anonymous access to telemetry, directory listings and downloads. Shared Wi-Fi allows authenticated project control, eject, and relaunch of an already USB-approved image. A signed-in dashboard user or authenticated API client can enable file changes for one mount without physical access. UART permission commands are also available. [Protected USB enclosures](docs/STORAGE.md) remain read-only under Storage OS. Enabling direct NTFS writes lets authenticated users create, move and delete ordinary files. Windows file permissions do not restrict dashboard users. Use only trusted, backed-up data sticks. Standalone applications and custom firmware control the hardware independently. All authenticated operators on this board then have write access. Requests must include the current X-Storage-Generation. Wireless OTA remains disabled on shared Wi-Fi. The project viewer on port 8080 accepts a dashboard session for the same hostname. Keep both ports under trusted firmware control. USB profiles are data for the integrated firmware. Arbitrary standalone binaries have full system privileges. The HTML shell loads without credentials. The browser sends an explicit Basic header at login and receives a host-only HttpOnly, SameSite=Strict cookie. Six in-memory sessions per board expire after eight hours or on restart. Signing out revokes the current token. API clients can still send Basic directly. HTTP exposes both passwords and session cookies to network observers. Use a strong unique password to keep files private. Physical UART access permits changing these settings. Writes require the custom header and enforce the same origin when a browser supplies Origin. Five failed credential attempts trigger a ten-second device-wide cooldown.
+## Network and sign-in
+
+The network starts after physical UART provisioning. Anyone with UART access can change the settings. The default build stores credentials in unencrypted NVS.
+
+- The standalone hotspot requires login. Use it only with trusted clients.
+- On shared Wi-Fi, explicitly choosing public access with a blank dashboard password allows anonymous telemetry, directory listings and file downloads.
+- The HTML shell loads publicly. The browser sends HTTP Basic credentials at login. API clients can send Basic credentials directly. Five failed attempts trigger a ten-second cooldown across the board.
+- Each board keeps up to six sessions in memory. The host-only cookie uses `HttpOnly` and `SameSite=Strict`. Sessions expire after eight hours or on restart. Signing out revokes the current token.
+
+HTTP exposes passwords and session cookies to network observers. Use a strong, unique password and a trusted network. The project viewer on port 8080 accepts dashboard sessions for the same hostname. Keep both ports under trusted firmware control.
+
+## Drive permissions
+
+A signed-in dashboard user or authenticated API client can enable changes remotely for the current mount. UART permission commands are also available. **All authenticated operators share write access for that mount.** Signing out only revokes the current session.
+
+Write requests require `X-Storage-Request: 1` and the current `X-Storage-Generation`. The board checks for the same origin when a browser sends `Origin`. See the [HTTP API](docs/BUILD.md) for details.
+
+Direct NTFS writes allow ordinary file creation, moves and deletion. Windows file permissions do not restrict dashboard users. Use trusted, backed-up sticks. [Protected USB enclosures](docs/STORAGE.md) remain read-only under Storage OS.
+
+## Project privileges
+
+Shared Wi-Fi permits authenticated project control, ejection and relaunch of a previously USB-approved image. Wireless OTA stays disabled on shared Wi-Fi. USB profiles supply data to the integrated firmware. Standalone applications and custom firmware control the hardware independently with full system privileges.
 
 ## Signed OTA
 

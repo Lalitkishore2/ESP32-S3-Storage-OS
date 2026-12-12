@@ -2,21 +2,9 @@
 
 Share a USB drive over local Wi-Fi and run an Arduino project on the same ESP32-S3. Use the browser dashboard to manage files, view storage details and interact with the running project.
 
-**[Open the USB installer](https://lalitkishore2.github.io/ESP32-S3-Storage-OS/)** · [Import a PlatformIO project](docs/IMPORT.md) · [Build from source](docs/BUILD.md) · [Feature status](docs/EVOLUTION.md)
+**[Open the USB installer](https://lalitkishore2.github.io/ESP32-S3-Storage-OS/)** · [Import a PlatformIO project](docs/IMPORT.md) · [Build from source](docs/BUILD.md) · [Documentation](docs/README.md)
 
 [![Firmware and storage tests](https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/actions/workflows/firmware.yml/badge.svg?branch=main)](https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/actions/workflows/firmware.yml)
-
-The dashboard opens in the original charcoal and coral theme. Use **Light theme** to switch colors and **Tile view** to browse files as cards. Both settings stay in the browser for that board address. Select files to reveal batch actions.
-
-## Choose how to run your project
-
-| Mode | What runs | What stays available |
-| --- | --- | --- |
-| **Storage** | Storage OS in slot 0 | File manager, drive details and system telemetry |
-| **Integrated** | Storage OS plus one compiled project on core 1 | File manager on port 80, dashboard console and live view on port 8080 |
-| **Standalone** | A separate firmware image in slot 1 | Only the services that app starts. Return to slot 0 for the Storage OS dashboard |
-
-Choose **Integrated** if you want to use files while your project runs. The standard build includes a GPIO monitor. An imported build replaces the monitor with your sketch.
 
 ## Connect the board
 
@@ -40,8 +28,6 @@ Start with a backed-up FAT32 stick. Leave it unplugged during installation. For 
 
 > **Privacy** — Public read-only access requires an explicit choice and empty dashboard password fields. Anyone on the network can then browse and download files. HTTP traffic is unencrypted. Use a trusted local network and keep the dashboard off the public internet. [Security and signed OTA](SECURITY.md)
 
-The hosted installer follows the published Pages release. For the exact firmware from a particular `main` commit, use that commit's `storage-hub-web-installer` [Actions artifact](https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/actions/workflows/firmware.yml) or [build it locally](docs/BUILD.md#local-browser-installer).
-
 ## Find your board
 
 | Destination | Address |
@@ -55,12 +41,12 @@ The chooser routes the ID to the selected board. Sign in there. Each board has i
 
 ## Manage files
 
-For ordinary Windows files, use FAT32. Files uploaded through the dashboard appear in File Explorer after safe ejection. A workspace is unnecessary on FAT32.
+FAT32 is the simplest choice for a first test. Compatible NTFS sticks also support ordinary files directly in Windows and Storage OS. You do not need `HUBSTORE.IMG` for direct access.
 
 1. Mount a backed-up drive, sign in on a trusted network and check its capacity and format.
 2. Choose **Enable writes** and confirm. All authenticated users of this board can now change files on this mount. Guests cannot enable writes.
 3. Use **New folder**, **Upload**, **Move** (including rename), **Delete** and **Download**. File links also work in read-only mode.
-4. Finish transfers and choose **Make read-only** or **Eject USB**. Wait for the safe removal message before unplugging.
+4. Choose **Make read-only** to keep browsing without writes. To unplug, finish transfers, choose **Eject USB** and wait for confirmation.
 
 Both network modes start with dashboard writes disabled. The installer and UART commands `WRITE ON` and `WRITE OFF` remain available.
 
@@ -69,18 +55,21 @@ Both network modes start with dashboard writes disabled. The installer and UART 
 | FAT12 / FAT16 / FAT32 | Browse, download and optional writes |
 | exFAT | Experimental read/write on compatible volumes, with a read-only fallback |
 | ext4 | Experimental reads on selected layouts. Writes require a compatible clean, journal-free volume |
-| NTFS | Read ordinary files. Experimental [direct writes](docs/STORAGE.md#direct-ntfs-writes) on compatible data sticks. The older [workspace](docs/STORAGE.md#ntfs-workspace) remains optional. |
+| NTFS | Read ordinary files and enable [experimental direct writes](docs/STORAGE.md#direct-ntfs-writes) on clean NTFS 3.1 data sticks with 4 KiB clusters. The [workspace](docs/STORAGE.md#ntfs-workspace) is optional. |
 
-### Use ordinary NTFS files in Windows and Storage OS
-
-1. Use a backed-up NTFS 3.1 data stick with 512-byte sectors and 4 KiB clusters. Close open files and safely eject it from Windows.
-2. Connect the stick to **USB** on the ESP32-S3. Sign in and check the volume name, size and format before selecting **Enable writes**.
-3. Upload a new file or create a folder. Files are stored directly on the NTFS volume. You do not need `HUBSTORE.IMG` or a running laptop.
-4. Choose **Eject USB** and wait for confirmation before moving the stick to Windows. Open the files normally in File Explorer.
-
-If the board refuses writes, use Windows to check the volume and safely eject it again. The driver rejects dirty or hibernated volumes. Protected enclosures stay read-only. Avoid system disks. Directory moves and in-place overwrites are unsupported. See [tested operations](docs/VALIDATION.md) and [NTFS-3G source and licenses](src/filesystems/ntfs3g/PORT.md).
+The dashboard opens in the original charcoal and coral theme. Use **Light theme** to switch colors and **Tile view** to browse files as cards. Both settings stay in the browser for that board address. Select files to reveal batch actions.
 
 The firmware mounts one volume per board and never formats a drive automatically. A 32 GB stick can expose a much smaller boot partition. Compare **Physical device** and **Mounted volume** before enabling writes. Uploads are limited to 64 MiB, and directory listings show up to 256 entries. [Full limits and protected enclosures](docs/STORAGE.md)
+
+## Choose how to run your project
+
+| Mode | What runs | What stays available |
+| --- | --- | --- |
+| **Storage** | Storage OS in slot 0 | File manager, drive details and system telemetry |
+| **Integrated** | Storage OS plus one compiled project on core 1 | File manager on port 80, dashboard console and live view on port 8080 |
+| **Standalone** | A separate firmware image in slot 1 | Only the services that app starts. Return to slot 0 for the Storage OS dashboard |
+
+Choose **Integrated** if you want to use files while your project runs. The standard build includes a GPIO monitor. An imported build replaces the monitor with your sketch.
 
 ## Run a project
 
@@ -100,10 +89,12 @@ In USB Inspect, send `r` over UART or hold **BOOT** for two seconds and release.
 
 ## Documentation
 
-| Guide | Contents |
+| I want to… | Guide |
 | --- | --- |
-| [Feature audit](docs/EVOLUTION.md) | Original design, delivered features, differences and remaining work |
-| [Build and API](docs/BUILD.md) | Windows setup, UART, local installer, flash map and HTTP routes |
-| [Architecture](docs/ARCHITECTURE.md) | USB ownership, PSRAM pages and staged writes |
-| [Validation](docs/VALIDATION.md) · [Hardware tests](docs/HARDWARE_TESTS.md) | Two-board results, offline coverage and test procedures |
-| [Changelog](CHANGELOG.md) · [Engineering audit](docs/AUDIT.md) | Release history and historical findings |
+| Choose a drive or troubleshoot power | [USB storage](docs/STORAGE.md) |
+| Use an existing sketch | [PlatformIO import](docs/IMPORT.md) · [Operating modes](docs/MODES.md) |
+| Recover a board or upgrade an older layout | [Migration and recovery](docs/MIGRATION.md) |
+| Build, test or use the HTTP API | [Build instructions](docs/BUILD.md) · [Test suite](test/README.md) |
+| Check what works | [Validation results](docs/VALIDATION.md) · [Feature status](docs/EVOLUTION.md) · [Changelog](CHANGELOG.md) |
+
+See the [documentation index](docs/README.md) for project structure, security, licensing and engineering notes.

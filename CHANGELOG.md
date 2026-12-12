@@ -1,9 +1,16 @@
 # Changelog
 
+## 2026-12-12 · Direct NTFS access and dashboard
+
+- Added [experimental native NTFS writes](docs/STORAGE.md#direct-ntfs-writes) for compatible data sticks. The older workspace remains optional.
+- Restored the charcoal and coral theme, added a light theme and introduced file tiles alongside list view.
+- Added dashboard write controls, guarded eject against stale requests and preserved the current folder when locking the same drive.
+- Verified [two-board transfers in Windows](docs/VALIDATION.md) and added tests for dirty and hibernated NTFS volumes.
+
 ## 2026-12-12 · Storage modes and USB compatibility
 
 - Documented the three operating modes, project import workflow, board chooser, recovery steps and [original feature status](docs/EVOLUTION.md).
-- Added experimental standalone filesystem adapters for exFAT and selected ext4 volumes. Both start read-only. NTFS remains read-only.
+- Added experimental standalone filesystem adapters for exFAT and selected ext4 volumes. Both start read-only.
 - Added bounded startup retries, per-stage diagnostics and read-only handling for USB IDs 152D:0578 and 0BC2:AB24.
 - Corrected the SCSI command lengths in USB bulk-only transfers and zero-filled unused command bytes.
 - Added tests for startup behavior, command construction and disposable read/write filesystem images.

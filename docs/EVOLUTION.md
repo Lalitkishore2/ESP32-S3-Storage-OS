@@ -19,7 +19,7 @@ The original goal was to share USB files over Wi-Fi, use PSRAM to support larger
 | Network discovery | Revised | DHCP, one `storage.local` chooser and separate mDNS names replace the old fixed IP and NetBIOS setup. Use the IP fallback on networks without multicast. |
 | WebDAV or a mapped Windows drive | Absent | The old unauthenticated service was retired. Use the browser or [HTTP API](BUILD.md#http-api). No SMB server is included. |
 | USB formats and multiple disks | Partial | FAT, experimental exFAT and selected ext4, experimental direct NTFS writes and an optional legacy NTFS workspace. One native USB host and one mounted volume. No hub or simultaneous dual-drive mount on one board. |
-| Secure provisioning and updates | Partial | Per-board credentials and sessions, optional guest reads, physical write authorization, image digest checks and opt-in signed OTA. HTTP and default NVS storage remain unencrypted. |
+| Secure provisioning and updates | Partial | Per-board credentials and sessions, optional guest reads, per-mount write authorization, image digest checks and opt-in signed OTA. HTTP and default NVS storage remain unencrypted. |
 | Performance and reliability | Partial | 16 KiB transfer buffers, cached capacity, visibility-aware polling and a requested 240 MHz clock. No guaranteed speedup, boot-switch time, thermal endurance or sustained throughput. |
 | Automated tests | Partial | CI builds both profiles, imports a sketch, checks images and tests disposable filesystems. Power interruption, sustained thermal load and physical media compatibility require hardware. |
 

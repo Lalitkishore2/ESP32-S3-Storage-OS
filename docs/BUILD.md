@@ -48,15 +48,24 @@ The dashboard reports heap, PSRAM heap, USB free space, cache counts, reset reas
 | PUT `/api/upload` | `path` and raw binary body |
 | POST `/api/mkdir`, `/api/delete` | `path` and empty body |
 | POST `/api/move` | `path`, `destination` and empty body |
+| POST `/api/access` | `action=on`, `off` or `workspace` and an empty body |
 | POST `/api/eject` | Empty body |
 
-Paths are URL-encoded query values relative to the USB root. Requests must fit the framework's 512-byte URI buffer. Use HTTP Basic with the configured ID and password, or a dashboard session. For POST and PUT, send `X-Storage-Request: 1`. Shared Wi-Fi file changes also require physical write authorization and `X-Storage-Generation` set to the latest `generation` from `/api/stats`. A media change invalidates old permissions. [Security and signed OTA](../SECURITY.md)
+Paths are URL-encoded query values relative to the USB root. Requests must fit the framework's 512-byte URI buffer. Use HTTP Basic with the configured ID and password, or a dashboard session. For POST and PUT, send `X-Storage-Request: 1`.
+
+For file changes, access changes and ejection, send `X-Storage-Generation` with the latest `generation` from `/api/stats`. Enable writes for the current drive in the dashboard, by authenticated POST to `/api/access?action=on` or over UART. Changing media invalidates the permission. Refresh stats after switching volumes. [Security and signed OTA](../SECURITY.md)
 
 ## Local browser installer
 
 To build the single-file site after building both profiles with `pio run -e esp32-s3-devkitc-1 -e usb-inspect`, run `npm ci --prefix installer` and `npm run build --prefix installer`. Distribute only `installer/dist/index.html`. For a local preview run `python -m http.server 8765 --bind 127.0.0.1 --directory installer/dist`.
 
-For manual provisioning at 115200 baud send a line containing four tab-separated fields, `STA`, the SSID (1–32 bytes), the Wi-Fi passphrase (8–63 bytes or empty for open Wi-Fi), and a dashboard password (1–63 bytes). For anonymous read access use `PUBLIC` instead of `STA` and keep the last field empty, including the final tab. Tabs, CR, LF and NUL cannot appear inside fields. The board saves settings and restarts. Send `STATUS` for the address.
+The [hosted installer](https://lalitkishore2.github.io/ESP32-S3-Storage-OS/) follows the published Pages release. For a specific commit, use its `storage-hub-web-installer` [Actions artifact](https://github.com/Lalitkishore2/ESP32-S3-Storage-OS/actions/workflows/firmware.yml) or build the installer locally.
+
+### UART provisioning
+
+For a named board, send six tab-separated fields at 115200 baud. Use `USER`, the board ID, the main-board flag (`1` or `0`), SSID, Wi-Fi key and dashboard password. Use lowercase letters, digits or internal hyphens for the 1–20 character ID. Only one board should use `1` on a network. For guest access, replace `USER` with `GUEST` and leave the password empty, retaining the last tab.
+
+For unnamed provisioning at 115200 baud send a line containing four tab-separated fields, `STA`, the SSID (1–32 bytes), the Wi-Fi passphrase (8–63 bytes or empty for open Wi-Fi), and a dashboard password (1–63 bytes). For anonymous read access use `PUBLIC` instead of `STA` and keep the last field empty, including the final tab. Tabs, CR, LF and NUL cannot appear inside fields. The board saves settings and restarts. Send `STATUS` for the address.
 
 ## Flash layout v1
 

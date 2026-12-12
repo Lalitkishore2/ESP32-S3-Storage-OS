@@ -1,3 +1,0 @@
-Run the host regression suite with python3 scripts/test_native.py from a POSIX host with g++ and sanitizers. On Windows, run wsl.exe --exec python3 scripts/test_native.py from the repository.
-
-The suite builds the actual page table, page cache, page-file, path and file stream code. Hardware tests and the HTTP benchmark are described in docs/HARDWARE_TESTS.md.
