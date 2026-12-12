@@ -7,6 +7,8 @@
 #include "storage_service.h"
 #include <WiFi.h>
 #include <esp_http_server.h>
+#include <esp_timer.h>
+#include <esp_system.h>
 #include <esp_ota_ops.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/platform_util.h>
@@ -52,7 +54,31 @@ esp_err_t reject(httpd_req_t* req, const char* status, const char* message) {
     return ESP_FAIL;
 }
 
-bool authorized(httpd_req_t* req) {
+// The HTTP server task serializes handlers. Sessions live only in RAM.
+struct Session {
+    char token[49];
+    int64_t expires;
+};
+Session sessions[6]{};
+
+Session* current_session(httpd_req_t* req) {
+    char cookies[512];
+    if (httpd_req_get_hdr_value_str(req, "Cookie", cookies, sizeof(cookies)) != ESP_OK) return nullptr;
+    char* state = nullptr;
+    for (char* part = strtok_r(cookies, ";", &state); part; part = strtok_r(nullptr, ";", &state)) {
+        while (*part == ' ') ++part;
+        if (strncmp(part, "hub_session=", 12) || strlen(part + 12) != 48) continue;
+        for (auto& session : sessions) {
+            if (session.expires <= esp_timer_get_time()) continue;
+            unsigned diff = 0;
+            for (size_t i = 0; i < 48; ++i) diff |= session.token[i] ^ part[i + 12];
+            if (!diff) return &session;
+        }
+    }
+    return nullptr;
+}
+
+bool allowed_host(httpd_req_t* req) {
     char host[40];
     char local[40];
     if (station_session) snprintf(local, sizeof(local), "%s.local", WiFi.getHostname());
@@ -62,7 +88,38 @@ bool authorized(httpd_req_t* req) {
         reject(req, "403 Forbidden", "Open the device IP directly.");
         return false;
     }
-    if (public_read && req->method == HTTP_GET) return true;
+    return true;
+}
+
+bool valid_request(httpd_req_t* req) {
+    if (!allowed_host(req)) return false;
+    if (req->method == HTTP_GET) return true;
+    char token[8];
+    if (httpd_req_get_hdr_value_str(req, "X-Storage-Request", token, sizeof(token)) != ESP_OK ||
+        strcmp(token, "1")) {
+        reject(req, "403 Forbidden", "Missing request header.");
+        return false;
+    }
+    if (httpd_req_get_hdr_value_len(req, "Origin")) {
+        char host[40], origin[52], expected[52];
+        if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) return false;
+        snprintf(expected, sizeof(expected), "http://%s", host);
+        if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK ||
+            strcasecmp(origin, expected)) {
+            reject(req, "403 Forbidden", "Unexpected request origin.");
+            return false;
+        }
+    }
+    return true;
+}
+
+bool authorized(httpd_req_t* req, bool login = false) {
+    if (!valid_request(req)) return false;
+    if (!login && ((public_read && req->method == HTTP_GET) || current_session(req))) return true;
+    if (!httpd_req_get_hdr_value_len(req, "Authorization")) {
+        reject(req, "401 Unauthorized", "Please sign in.");
+        return false;
+    }
     const uint32_t now = millis();
     if (now - last_failed_auth >= 10000) failed_auth = 0;
     if (failed_auth >= 5) {
@@ -83,28 +140,38 @@ bool authorized(httpd_req_t* req) {
     if (!header_ok || hashed != 0 || difference) {
         ++failed_auth;
         last_failed_auth = now;
-        httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"Storage Hub\"");
         reject(req, "401 Unauthorized", "Enter the board login ID and password.");
         return false;
     }
-    if (req->method != HTTP_GET) {
-        char token[8];
-        if (httpd_req_get_hdr_value_str(req, "X-Storage-Request", token, sizeof(token)) != ESP_OK ||
-            strcmp(token, "1") != 0) {
-            reject(req, "403 Forbidden", "Missing write request header.");
-            return false;
-        }
-        if (httpd_req_get_hdr_value_len(req, "Origin")) {
-            char origin[32], expected[24];
-            snprintf(expected, sizeof(expected), "http://%s", expected_host);
-            if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK ||
-                strcmp(origin, expected) != 0) {
-                reject(req, "403 Forbidden", "Unexpected request origin.");
-                return false;
-            }
-        }
-    }
+    failed_auth = 0;
     return true;
+}
+
+esp_err_t sign_in(httpd_req_t* req) {
+    if (public_read) return reject(req, "403 Forbidden", "Guest access is enabled.");
+    if (!authorized(req, true)) return ESP_FAIL;
+    Session* slot = current_session(req);
+    if (!slot) {
+        slot = sessions;
+        for (auto& candidate : sessions)
+            if (candidate.expires < slot->expires) slot = &candidate;
+    }
+    uint8_t random[24];
+    esp_fill_random(random, sizeof(random));
+    for (size_t i = 0; i < sizeof(random); ++i)
+        snprintf(slot->token + i * 2, 3, "%02x", random[i]);
+    slot->expires = esp_timer_get_time() + 8LL * 3600 * 1000000;
+    char cookie[128];
+    snprintf(cookie, sizeof(cookie), "hub_session=%s; HttpOnly; SameSite=Strict; Path=/", slot->token);
+    httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+    return reply(req, "200 OK", "Signed in.");
+}
+
+esp_err_t sign_out(httpd_req_t* req) {
+    if (!valid_request(req)) return ESP_FAIL;
+    if (auto* slot = current_session(req)) *slot = {};
+    httpd_resp_set_hdr(req, "Set-Cookie", "hub_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict");
+    return reply(req, "200 OK", "Signed out.");
 }
 
 // The directory never accepts passwords or forwards Authorization headers.
@@ -124,18 +191,18 @@ esp_err_t directory_page(httpd_req_t* req) {
     // Only lower-case DNS-label characters are permitted in account.
     const char* begin = R"DIR(<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Choose a Storage Hub</title>
-<style>body{background:#103934;font:17px/1.55 system-ui;color:#153735;margin:0}
-main{max-width:410px;margin:10vh auto;background:white;padding:32px;border-radius:20px}
+<style>body{background:#eef4f2;font:17px/1.55 system-ui;color:#153735;margin:0}
+main{max-width:410px;margin:10vh auto;background:white;padding:32px;border-radius:20px;box-shadow:0 10px 48px #15373510}
 input,button{display:block;font:inherit;padding:12px;width:100%;box-sizing:border-box;margin:12px 0;border:1px solid #abbbb8;border-radius:8px}
 button{background:#08634d;color:white;cursor:pointer}p{font-size:15px}</style>
-<main><h1>Open a Storage Hub</h1><form><label>Board login ID
+<main><b style="color:#08634d">▤ &nbsp; Storage OS</b><h1>Choose your board</h1><form><label>Board login ID
 <input id="id" required maxlength="20" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocomplete="username" autocapitalize="none"></label>
-<button>Continue to board</button></form><p>Check the address before entering your ID and password on the selected board. Use a trusted local network.</p></main>
+<button>Continue to board</button></form><p>The next screen asks for your password. Use a trusted network because HTTP is unencrypted.</p></main>
 <script>document.querySelector("form").onsubmit=e=>{e.preventDefault();
 const id=document.getElementById("id").value;
 if(!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(id))return;
-location.assign(id===")DIR";
-    const char* end = R"DIR(" ? "/dashboard" : "http://storage-"+id+".local/")}</script></html>)DIR";
+location.assign((id===")DIR";
+    const char* end = R"DIR(" ? "/dashboard" : "http://storage-"+id +".local/")+"#"+id)}</script></html>)DIR";
     if (httpd_resp_sendstr_chunk(req, begin) != ESP_OK ||
         httpd_resp_sendstr_chunk(req, account) != ESP_OK ||
         httpd_resp_sendstr_chunk(req, end) != ESP_OK) return ESP_FAIL;
@@ -143,7 +210,7 @@ location.assign(id===")DIR";
 }
 
 esp_err_t index(httpd_req_t* req) {
-    if (!authorized(req)) return ESP_FAIL;
+    if (!allowed_host(req)) return ESP_FAIL;
     httpd_resp_set_hdr(req, "Content-Security-Policy",
                       "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
                       "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
@@ -166,11 +233,11 @@ esp_err_t stats(httpd_req_t* req) {
     const uint64_t free = lock ? get_usb_free_bytes() : 0;
     char json[800];
     snprintf(json, sizeof(json),
-             "{\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
+             "{\"guest\":%s,\"login\":\"%s\",\"ip\":\"%s\",\"cpuMHz\":%u,\"device\":\"%s\",\"mounted\":%s,\"readOnly\":%s,\"station\":%s,\"usbState\":\"%s\",\"capacity\":%" PRIu64 ",\"free\":%" PRIu64
              ",\"flash\":%u,\"heap\":%u,\"largestHeap\":%u,\"psram\":%u,"
              "\"freePsram\":%u,\"largestPsram\":%u,\"pages\":%u,\"dirty\":%u,"
              "\"hits\":%u,\"misses\":%u,\"resetReason\":%d,\"uptime\":%lu,\"slot\":\"%s\",\"ota\":\"%s\"}",
-             account, (station_session ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
+             public_read ? "true" : "false", account, (station_session ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
              getCpuFrequencyMhz(), station_session ? WiFi.getHostname() : WiFi.softAPSSID().c_str(), is_usb_mounted() ? "true" : "false", lock && usb_ntfs() ? "true" : "false", station_session ? "true" : "false", usb_mount_state(), total, free,
              ESP.getFlashChipSize(), ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
              ESP.getPsramSize(), ESP.getFreePsram(), ESP.getMaxAllocPsram(),
@@ -451,7 +518,7 @@ bool web_server_init(const char* admin_password, bool station, const char* user,
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = HTTP_PORT;
     config.stack_size = 12288;
-    config.max_uri_handlers = 13;
+    config.max_uri_handlers = 15;
     config.lru_purge_enable = true;
     config.max_open_sockets = 4;
     config.recv_wait_timeout = 5;
@@ -461,6 +528,8 @@ bool web_server_init(const char* admin_password, bool station, const char* user,
         {"/", HTTP_GET, home, nullptr},
         {"/dashboard", HTTP_GET, index, nullptr},
         {"/choose", HTTP_GET, directory_page, nullptr},
+        {"/api/login", HTTP_POST, sign_in, nullptr},
+        {"/api/logout", HTTP_POST, sign_out, nullptr},
         {"/api/stats", HTTP_GET, stats, nullptr},
         {"/api/list", HTTP_GET, list_files, nullptr},
         {"/api/download", HTTP_GET, download, nullptr},
@@ -477,7 +546,7 @@ bool web_server_init(const char* admin_password, bool station, const char* user,
         }, nullptr},
     };
     for (const auto& route : routes) {
-        if (station && route.method != HTTP_GET) continue;
+        if (station && route.method != HTTP_GET && route.handler != sign_in && route.handler != sign_out) continue;
         if (!ota_updates_enabled() && !strncmp(route.uri, "/api/firmware", 13)) continue;
         if (httpd_register_uri_handler(server, &route) != ESP_OK) {
             httpd_stop(server);

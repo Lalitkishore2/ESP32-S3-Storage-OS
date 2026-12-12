@@ -2,30 +2,64 @@ static const char dashboard[] = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ESP32-S3 Storage Hub</title>
 <style>
-:root{color-scheme:light dark;font:16px system-ui,sans-serif;--line:#83939755;--accent:#008b80}
-body{max-width:940px;margin:auto;padding:28px 18px}header,section{padding:16px 0;border-bottom:1px solid var(--line)}
-h1,h2{margin:.15em 0 .65em}h1{font-size:1.9rem}h2{font-size:1.2rem}
-dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin:0}
-dl div{border:1px solid var(--line);padding:12px;border-radius:8px}dd{margin:4px 0 0;font-weight:600}
-.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
-button,input{font:inherit;padding:.4rem .6rem}button{cursor:pointer;border:1px solid var(--line);border-radius:5px}
-a{color:inherit;text-decoration-color:var(--accent)}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:8px;border-bottom:1px solid var(--line)}
-td:first-child{overflow-wrap:anywhere}.actions{white-space:nowrap}.actions button{margin:2px}
-#notice{min-height:1.5em}progress{min-width:130px}input[type=file]{max-width:100%}
-@media(max-width:520px){td,th{padding:5px}.actions{white-space:normal}}
+*{box-sizing:border-box} [hidden]{display:none!important}
+:root{font:16px/1.5 system-ui,sans-serif;color:#153735;background:#eef4f2;--green:#08634d;--line:#dce7e3}
+body{margin:0 auto;padding:30px 20px;max-width:1060px}
+header,.toolbar,.row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header,.row{justify-content:space-between}header{margin-bottom:24px}
+.brand{font-weight:750;font-size:1.2rem;color:var(--green)}
+section,details,form{border:1px solid var(--line);padding:24px;background:white;border-radius:18px;margin:16px 0;box-shadow:0 6px 30px #15373506}
+form{max-width:410px;margin:8vh auto;padding:30px;box-shadow:0 10px 48px #15373510}
+h1,h2,p{margin:0}h1{font-size:clamp(1.55rem,5vw,2rem);letter-spacing:-.04em;margin:12px 0 4px}
+h2,summary{font-size:1.1rem;font-weight:650}summary,button{cursor:pointer}
+p,dt,small,th{font-size:.92rem;color:#526c68}
+form label{display:block;margin:18px 0 6px;font-weight:600;font-size:.9rem}
+button,input{border:1px solid #b7ccc6;border-radius:9px;font:inherit;padding:9px 13px;background:white;color:var(--green);max-width:100%}
+input{color:#153735;min-width:0}form input,form button[type=submit]{width:100%}
+form .toolbar{margin:0;flex-wrap:nowrap}form button[type=submit]{margin:18px 0 10px}
+button{font-weight:600;font-size:.94rem}button:hover{background:#eef8f3}
+.primary{background:var(--green);color:white;border-color:var(--green)}.primary:hover{background:#064b3b}
+button:disabled{opacity:.48;cursor:default}a{color:var(--green)}:focus-visible{outline:3px solid #509d89;outline-offset:3px}
+#identity,#path,td,dd{overflow-wrap:anywhere}#path{font:1rem monospace;margin:18px 0}
+#notice,#error{color:#a23424}#error{margin-top:8px}
+#state{font-weight:600;color:#254a45;margin-top:5px}
+#access{padding:5px 12px;background:#e5f5ee;color:#08634d;border-radius:20px;font-size:.85rem;font-weight:600}
+#empty{text-align:center;padding:40px 8px;border:1px dashed #b7ccc6;border-radius:12px;margin-top:22px;background:#f8fbfa}
+#empty svg{width:52px;color:#397b6c;margin-bottom:8px}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:16px;margin:18px 0 0}
+dl div{border-top:1px solid var(--line);padding-top:10px}dd{margin:3px 0 0;font-weight:600}
+.toolbar{margin:12px 0}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:10px;border-bottom:1px solid var(--line)}
+.actions button{margin:2px}#rows td:first-child button{overflow-wrap:anywhere}
+@media(max-width:520px){body{padding:14px}section,details,form{padding:16px}td,th{padding:6px}header{margin-bottom:12px}.toolbar button{font-size:.87rem}}
 </style></head><body>
-<header><h1>ESP32-S3 Storage Hub</h1><p id="state" aria-live="polite">Checking storage…</p></header>
-<main>
-<section><h2>System</h2><dl id="stats"></dl></section>
-<section><h2>USB files</h2><div class="toolbar">
-<button id="up" type="button">Parent folder</button><button id="refresh" type="button">Refresh</button>
+<form id="login" hidden>
+<div class="brand">▤ &nbsp; Storage OS</div><h1>Sign in</h1><p id="destination"></p>
+<label for="user">Board login ID</label><input id="user" required maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false">
+<label for="password">Dashboard password</label><div class="toolbar">
+<input type="password" id="password" required maxlength="63" autocomplete="current-password">
+<button type="button" id="show" aria-controls="password">Show</button></div>
+<p id="error" role="alert"></p><button id="submit" class="primary" type="submit">Sign in</button>
+<p>Use a trusted network. This HTTP connection is unencrypted.</p>
+</form>
+<main id="panel" hidden>
+<header><div class="brand">▤ &nbsp; Storage OS</div><div class="toolbar"><span id="identity"></span>
+<button id="logout">Sign out</button></div></header>
+<div class="row"><div><h1>USB storage</h1><p id="state" aria-live="polite">Checking storage…</p></div>
+<span id="access"></span></div>
+<section><div class="row"><h2>Files</h2><button id="refresh" type="button">Refresh</button></div>
+<p id="notice" role="status"></p>
+<div id="empty"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="20" width="36" height="18" rx="5"/><path d="M6 24 12 11Q13 9 16 9H32Q35 9 36 11L42 24M13 29H24M33 29H36"/></svg>
+<h2 id="emptyTitle"></h2><p id="hint"></p></div>
+<div id="files" hidden>
+<div class="toolbar"><button id="up" type="button">Parent folder</button>
 <button id="mkdir" type="button">New folder</button><button id="eject" type="button">Eject USB</button>
-</div><div class="toolbar"><label for="file">Upload file</label><input id="file" type="file">
-<button id="upload" type="button">Upload</button><progress id="progress" hidden></progress></div>
-<p id="path">/</p><p id="notice" role="status"></p>
-<table><thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Actions</th></tr></thead><tbody id="rows"></tbody></table>
-</section>
+<input type="search" id="filter" aria-label="Filter files" placeholder="Filter this folder"></div>
+<div class="toolbar" id="uploads"><label for="file">Upload file</label><input id="file" type="file">
+<button id="upload" type="button" class="primary">Upload</button><progress id="progress" hidden></progress></div>
+<p id="path">/</p>
+<table><thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col" id="actions">Actions</th></tr></thead><tbody id="rows"></tbody></table>
+</div></section>
+<details><summary>Board details &amp; performance</summary><dl id="stats"></dl></details>
 <section id="firmware" hidden><h2>Signed firmware update</h2>
 <div class="toolbar"><label for="image">Application image</label><input id="image" type="file" accept=".bin">
 <label for="signature">Base64 signature</label><input id="signature" type="text" maxlength="108" autocomplete="off">
@@ -38,7 +72,45 @@ let current='/', mounted=false, readOnly=false, station=false, busy=false, liste
 const pathTo=name=>current==='/'?'/'+name:current+'/'+name;
 const url=(name,args={})=>{const query=new URLSearchParams(args).toString();return '/api/'+name+(query?'?'+query:'');};
 const mib=bytes=>(bytes/1048576).toFixed(1)+' MiB';
+const id=location.hash.slice(1);
+if(/^[a-z0-9-]{1,20}$/.test(id)) $('user').value=id;
+if(location.hash) history.replaceState(null,'',location.pathname);
+$('destination').textContent=location.host;
+function hidePassword(){
+  $('password').type='password';$('show').textContent='Show';
+}
+$('show').onclick=()=>{
+  if($('password').type==='text')hidePassword();
+  else{$('password').type='text';$('show').textContent='Hide';}
+};
+function signedOut(message=''){
+  $('panel').hidden=true;$('login').hidden=false;$('error').textContent=message;
+  $('rows').replaceChildren();$('stats').replaceChildren();$('password').value='';
+  $('file').value='';$('image').value='';$('signature').value='';
+  mounted=listed=false;current='/';hidePassword();
+  ($('user').value?$('password'):$('user')).focus();
+}
+$('login').onsubmit=async e=>{
+  e.preventDefault();$('submit').disabled=true;$('error').textContent='';
+  const bytes=new TextEncoder().encode($('user').value+':'+$('password').value);
+  hidePassword();$('password').value='';
+  try{
+    const r=await fetch(url('login'),{method:'POST',headers:{'X-Storage-Request':'1',
+      Authorization:'Basic '+btoa(String.fromCharCode(...bytes))}});
+    if(!r.ok)throw Error(await r.text());
+    await run(status);
+  }catch(err){$('error').textContent=err.message;}
+  finally{$('submit').disabled=false;}
+};
+$('logout').onclick=()=>run(async()=>{
+  await call('logout',{},'POST');signedOut('Signed out.');
+});
+$('filter').oninput=()=>{
+  const value=$('filter').value.toLowerCase();
+  for(const row of $('rows').rows)row.hidden=!row.cells[0].textContent.toLowerCase().includes(value);
+};
 function controls(){
+  $('logout').disabled=busy;
   for(const id of ['mkdir','eject','upload','file']) $(id).disabled=busy||!mounted||station||(readOnly&&id!=='eject');
   $('stage').disabled=busy||otaState==='ready_to_boot'; $('boot').disabled=busy||otaState!=='ready_to_boot';
   $('up').disabled=busy||current==='/'; $('refresh').disabled=busy;
@@ -47,6 +119,7 @@ function controls(){
 async function call(name,args={},method='GET',body){
   const headers=method==='GET'?{}:{'X-Storage-Request':'1'};
   const response=await fetch(url(name,args),{method,headers,body,cache:'no-store'});
+  if(response.status===401){signedOut();throw Error('Sign in to continue.');}
   if(!response.ok) throw Error(await response.text()||'Request failed');
   return response;
 }
@@ -57,11 +130,12 @@ function button(label,action){
 async function list(folder){
   if(!mounted) return;
   const result=await (await call('list',{path:folder})).json();
+  if(current!==folder)$('filter').value='';
   current=folder; listed=true; $('path').textContent=current; $('rows').replaceChildren();
   for(const item of result.items){
     const path=pathTo(item.name), row=$('rows').insertRow();
     const name=row.insertCell(), size=row.insertCell(), actions=row.insertCell();
-    actions.className='actions';
+    actions.className='actions';actions.hidden=readOnly||station;
     size.textContent=item.directory?'Folder':item.size.toLocaleString()+' B';
     if(item.directory) name.append(button(item.name,()=>run(()=>list(path))));
     else{
@@ -74,6 +148,7 @@ async function list(folder){
       run(async()=>{await call('delete',{path},'POST');await list(current);});
     }));
   }
+  $('filter').oninput();
   if(result.truncated) $('notice').textContent='Showing the first 256 entries.';
   else if(!result.items.length) $('notice').textContent='This folder is empty.';
 }
@@ -87,6 +162,18 @@ async function status(){
     device_not_ready:'USB adapter detected. Disk is not ready.',
     mount_failed:'Could not mount USB storage',fault:'USB host error',mounting:'Mounting USB storage'
   }[s.usbState]||'No USB volume mounted');
+  $('panel').hidden=false;$('login').hidden=true;
+  $('identity').textContent=(s.guest?'Guest':s.login)+' · '+s.ip;
+  $('logout').hidden=s.guest;
+  $('access').textContent=station||readOnly?'Read only':'File management';
+  $('files').hidden=!mounted;$('empty').hidden=mounted;
+  $('emptyTitle').textContent=$('state').textContent;
+  $('hint').textContent=s.usbState==='ejected'?'Safe to unplug the drive.':
+    s.usbState==='device_not_ready'?'Check the enclosure and its power supply.':
+    s.usbState==='mount_failed'?'Check the filesystem. FAT32 and compatible NTFS volumes are supported.':
+    'Connect a drive to the USB port. Keep COM connected for power.';
+  $('actions').hidden=$('mkdir').hidden=$('uploads').hidden=station||readOnly;
+  $('eject').hidden=station;
   document.title=s.device+' | Storage Hub';
   const metrics=[['Login ID',s.login],['IP address',s.ip],['Local address',s.station?s.device+'.local':s.device],['Storage CPU',s.cpuMHz+' MHz'],['Flash',mib(s.flash)],['Free internal heap',s.heap.toLocaleString()+' B'],
     ['Largest heap block',s.largestHeap.toLocaleString()+' B'],['Free PSRAM',mib(s.freePsram)+' of '+mib(s.psram)],
@@ -98,14 +185,18 @@ async function status(){
     t.textContent=label;v.textContent=value;d.append(t,v);return d;
   }));
   if(!mounted){current='/';listed=false;$('rows').replaceChildren();$('path').textContent='/';}
-  if(transition&&mounted) await list('/');
+  if(transition){$('notice').textContent='';$('filter').value='';if(mounted) await list('/');}
 }
 async function run(action,showError=true){
   if(busy) return;
   busy=true;controls();
   if(showError) $('notice').textContent='';
   try{await action();}
-  catch(error){$('notice').textContent=error.message; if(!showError) $('state').textContent='Could not refresh status';}
+  catch(error){
+    if($('panel').hidden&&$('login').hidden)signedOut('Board unavailable. Reload to try again.');
+    $('notice').textContent=error.message;
+    if(!showError) $('state').textContent='Could not refresh status';
+  }
   finally{busy=false;controls();}
 }
 $('refresh').addEventListener('click',()=>run(async()=>{await status();if(mounted&&!listed) await list('/');else if(mounted) await list(current);}));
@@ -145,5 +236,5 @@ $('boot').addEventListener('click',()=>{
 });
 controls();
 run(status,false);
-setInterval(()=>{if(!document.hidden)run(status,false);},5000);
+setInterval(()=>{if(!document.hidden&&!$('panel').hidden)run(status,false);},5000);
 </script></body></html>)HTML";

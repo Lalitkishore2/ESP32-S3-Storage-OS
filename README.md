@@ -2,6 +2,8 @@
 
 Firmware for an ESP32-S3 N16R8 with one USB mass-storage drive. It provides an authenticated hotspot dashboard, binary file streaming, staged uploads, logical USB eject, PSRAM-backed pages, and optional signed OTA. A separate UART example demonstrates the storage SDK.
 
+[Project history, test coverage and next priorities](docs/EVOLUTION.md)
+
 ## USB filesystem support
 
 Use FAT32 for saving files. Experimental NTFS support allows browsing and downloading ordinary files. The dashboard labels NTFS as read-only and disables changes. The firmware uses a sector reader without registering a writable filesystem for NTFS. It does not check Windows ACLs. Anyone with dashboard credentials can read accessible files, so use only media you intend to share.
@@ -20,7 +22,7 @@ Run `python3 scripts/test_ntfs.py` on Linux with g++, sanitizers and ntfs-3g uti
 1. Open the released `index.html` in desktop Chrome or Edge, either locally or on a trusted HTTPS site. The installer includes the flasher and firmware. Users do not need PlatformIO, Node or Python. Windows must recognize the USB serial bridge. See [Web Serial](https://developer.chrome.com/docs/capabilities/serial) and [esptool-js](https://github.com/espressif/esptool-js).
 2. Remove external media, back up the board and connect its UART port using a USB data cable. Close serial monitors. Confirm N16R8 compatibility and the MAC address before installing. Installation rewrites the bootloader, partition table, OTA selection and app0. It leaves NVS in place. It does not securely wipe a used board.
 3. Select **Set Wi-Fi and dashboard login during installation** before flashing, or use **Wi-Fi** afterwards. Choose a different login ID per board (1–20 lowercase letters, digits or internal hyphens) and a unique dashboard password. Enter each password twice. Blank Wi-Fi credentials mean an open network. Leaving both dashboard passwords empty explicitly enables anonymous read access.
-4. On just one board select **Make this the main board**. Visit `http://storage.local/`, enter the target ID, then authenticate on that board. For example, a secondary board named `office` uses `http://storage-office.local/`. The main board's own dashboard is at `http://storage.local/dashboard`. The chooser constructs the destination from the ID. It has no directory of passwords and cannot detect duplicate IDs. Check the destination before signing in.
+4. On just one board select **Make this the main board**. Visit `http://storage.local/`, enter the target ID, then enter your password on that board. The selected ID is filled in automatically. Use **Sign out** when finished. For example, a secondary board named `office` uses `http://storage-office.local/`. The main board's own dashboard is at `http://storage.local/dashboard`. The chooser constructs the destination from the ID. It has no directory of passwords and cannot detect duplicate IDs. Check the destination before signing in.
 5. Use **Find dashboard over USB** for the DHCP address if multicast is unavailable. Use the direct IP from the hotspot phone if peers cannot communicate. Older settings retain the MAC-based hostname and `admin` until reconfigured. Anyone with physical UART access can change the credentials. Settings persist in unencrypted NVS.
 
 ### Switch programs over COM
@@ -29,7 +31,7 @@ Safely eject and unplug drives first. Save a copy of the installer that flashed 
 
 In USB Inspect, hold BOOT for two seconds and release, or send `r` over UART at 115200 baud. Compatible apps can call `StorageHubApp::returnToStorage()`. Otherwise use **Programs → Return to Storage OS** in the matching installer. This rewrites boot selection only. A damaged slot 0 or partition layout needs a full reinstall. Storage OS requests 240 MHz and disables Wi-Fi sleep in station mode. The dashboard reports the actual clock.
 
-The shared Wi-Fi dashboard provides read-only HTTP access. It registers only dashboard, stats, directory listing and download routes. HTTP Basic and file transfers are unencrypted. Keep the device on a trusted network. The standalone hotspot setup below retains write support for FAT media.
+The shared Wi-Fi dashboard provides read-only HTTP access. The dashboard shell is public. Device information, folder listings and downloads require a session unless guest access is enabled. Only session creation and sign-out accept POST on shared Wi-Fi. Login, session cookies and file transfers use unencrypted HTTP. Keep the device on a trusted network. The standalone hotspot setup below retains write support for FAT media.
 
 To build the single-file site after building both profiles with `pio run -e esp32-s3-devkitc-1 -e usb-inspect`, run `npm ci --prefix installer` and `npm run build --prefix installer`. Distribute only `installer/dist/index.html`. For a local preview run `python -m http.server 8765 --bind 127.0.0.1 --directory installer/dist`.
 
